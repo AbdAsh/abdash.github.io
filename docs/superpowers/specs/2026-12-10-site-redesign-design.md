@@ -274,8 +274,12 @@ what remains is the browser's own first layout of a long page.
 1. Review the Arabic text, then set `site.arabic.reviewed` to `true`. (Done by the owner on
    2026-12-10.)
 2. Deploy `concierge-turn` from `abdash-labs`. The regenerated dossier and the matching changes
-   are in that repo's working tree; the function on its `main` is also ahead of the deployed one
-   (it accepts `labs.abdash.net` as a second origin).
-3. Deploy this site before the labs: the labs' links to the portfolio now point at `/#labs`.
-4. Check the voice agent on `abdash.net` after merge.
-5. Optional: an approved social preview image; running `npm test` in the deploy workflow.
+   are committed on that repo's `site-redesign` branch; the function on its `main` is also ahead
+   of the deployed one (it accepts `labs.abdash.net` as a second origin).
+3. Deploy this site before the labs. The labs' links to the portfolio now point at `/#labs`, and
+   the labs now wear this design: shipped first, they would sit beside the old site in the new
+   look.
+4. Then merge and deploy `abdash-labs` (`site-redesign`), and look at the six labs once on a
+   real phone and in Safari and Firefox: they were checked in Chrome only.
+5. Check the voice agent on `abdash.net` after merge.
+6. Optional: an approved social preview image; running `npm test` in the deploy workflow.
