@@ -1,0 +1,55 @@
+---
+/**
+ * 02 How I work: the About copy, then one figure that stays on screen while
+ * four steps scroll past and assemble it. Under 960px, or with motion off, the
+ * same four steps are a numbered stack, each with a still of the figure.
+ */
+import Figure from '../Figure.astro'
+import Icon from '../Icon.astro'
+import Kicker from '../Kicker.astro'
+import T from '../T.astro'
+import { figures } from '../../figures'
+import { stepHtml } from '../../figures/fmt'
+import type { Lang } from '../../i18n'
+
+const lang = (Astro.currentLocale ?? 'en') as Lang
+const how = figures.how
+---
+
+<section class="sec sec--band" id="how" data-n="02" aria-labelledby="h-how">
+  <div class="wrap">
+    <div class="head head--split head--top" data-r>
+      <div>
+        <Kicker chapter="how" k="k.how" />
+        <T as="h2" id="h-how" k="how.h" />
+      </div>
+      <div class="prose">
+        <T as="p" k="about.p1" />
+        <T as="p" k="about.p2" />
+        <dl class="meta">
+          <div>
+            <dt><Icon name="target" class="ic--sm" /><T k="about.focus.k" /></dt>
+            <T as="dd" k="about.focus.v" />
+          </div>
+          <div>
+            <dt><Icon name="languages" class="ic--sm" /><T k="about.lang.k" /></dt>
+            <T as="dd" k="about.lang.v" />
+          </div>
+        </dl>
+      </div>
+    </div>
+    <div class="scene" id="scene">
+      <div class="scene__steps">
+        {
+          how.steps.map((_, i) => (
+            <article class="step" data-xf-step={`how:${i + 1}`}>
+              <div class="xf-steptext" data-xf-text={`how:${i + 1}`} set:html={stepHtml(how, i + 1, lang)} />
+              <Figure id="how" fixed={i + 1} size="card" class="step__still" />
+            </article>
+          ))
+        }
+      </div>
+      <div class="scene__fig"><Figure id="how" mode="pin" size="scene" /></div>
+    </div>
+  </div>
+</section>

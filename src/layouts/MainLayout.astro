@@ -1,90 +1,115 @@
 ---
-import "../styles/global.css";
-import Loader from "../components/Loader.astro";
+/**
+ * The document around the page, for one language.
+ *
+ * Each language is a real address (/ and /ar/) with its own lang, dir, title,
+ * description and canonical URL, and each names the other as an alternate.
+ */
+import '../styles/index.css'
+import { identity, jobs } from '../data/site'
+import { LANGS, PATHS, dir, plain, type Lang } from '../i18n'
+// The two fonts each language paints its first screen with: the heading face and
+// the text face. Fetched early, they are there for the first paint, so the page
+// does not re-flow when a late font replaces the fallback.
+import serifHeading from '@fontsource/ibm-plex-serif/files/ibm-plex-serif-latin-500-normal.woff2?url'
+import sansText from '@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2?url'
+import arabicHeading from '@fontsource/ibm-plex-sans-arabic/files/ibm-plex-sans-arabic-arabic-600-normal.woff2?url'
+import arabicText from '@fontsource/ibm-plex-sans-arabic/files/ibm-plex-sans-arabic-arabic-400-normal.woff2?url'
 
 interface Props {
-  title?: string;
-  description?: string;
+  lang: Lang
 }
 
-const {
-  title = "Abdulrahman Mahmutoglu — Senior AI Fullstack Engineer | abdash",
-  description = "Senior AI Fullstack Engineer building production agentic AI systems: LLM multi-agent architectures, RAG pipelines, and the web platforms that ship them.",
-} = Astro.props;
+const { lang } = Astro.props
+const site = Astro.site ?? new URL('https://abdash.net')
+const url = (l: Lang) => new URL(PATHS[l], site).href
+
+const firstFonts = lang === 'ar' ? [arabicHeading, arabicText] : [serifHeading, sansText]
+
+const title = plain(lang, 'title')
+const description = plain(lang, 'description')
+const current = jobs.find((j) => /present/i.test(j.period))
+
+const person = {
+  '@context': 'https://schema.org',
+  '@type': 'Person',
+  name: identity.name,
+  alternateName: 'abdash',
+  url: url('en'),
+  jobTitle: identity.title,
+  ...(current && { worksFor: { '@type': 'Organization', name: current.company } }),
+  sameAs: [`https://github.com/${identity.github}`, `https://www.linkedin.com/in/${identity.linkedin}`],
+  knowsLanguage: identity.languages,
+  knowsAbout: [
+    'Agentic AI',
+    'Large Language Models',
+    'Retrieval-Augmented Generation',
+    'Vector Databases',
+    'Frontend Development',
+    'Vue.js',
+    'React',
+    'Svelte',
+    'Astro',
+    'n8n',
+  ],
+}
 ---
 
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang={lang} dir={dir(lang)}>
   <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      Before first paint: the visitor's theme and motion choices, and the mark
+      that scripts are running. Light is the default whatever the system says;
+      motion starts from the system's setting.
+    -->
+    <script is:inline>
+      ;(function () {
+        var d = document.documentElement
+        var store = null
+        try {
+          store = window.localStorage
+        } catch (e) {}
+        d.setAttribute('data-theme', store && store.getItem('abdash:theme') === 'dark' ? 'dark' : 'light')
+        var motion = store && store.getItem('abdash:motion')
+        var system = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        if (motion === 'reduced' || (motion !== 'full' && system)) d.setAttribute('data-motion', 'reduced')
+        d.classList.add('js')
+      })()
+    </script>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
     <meta name="description" content={description} />
-    <meta name="author" content="Abdulrahman Mahmutoglu" />
+    <meta name="author" content={identity.name} />
     <meta
       name="keywords"
       content="abdash, Abdulrahman Mahmutoglu, AI fullstack engineer, agentic AI, RAG, LLM, senior software engineer, Vue, React, Svelte, Astro, portfolio"
     />
+    <meta name="theme-color" content="#ffffff" />
 
-    <!-- Open Graph -->
+    <link rel="canonical" href={url(lang)} />
+    {LANGS.map((l) => <link rel="alternate" hreflang={l} href={url(l)} />)}
+    <link rel="alternate" hreflang="x-default" href={url('en')} />
+
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://abdash.net" />
+    <meta property="og:site_name" content="abdash" />
+    <meta property="og:url" content={url(lang)} />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
-    <meta property="og:site_name" content="abdash" />
-
-    <!-- Twitter -->
-    <meta name="twitter:card" content="summary_large_image" />
+    <meta property="og:locale" content={lang === 'ar' ? 'ar_AR' : 'en_US'} />
+    <meta property="og:locale:alternate" content={lang === 'ar' ? 'en_US' : 'ar_AR'} />
+    <meta property="og:image" content={new URL('/logo.png', site).href} />
+    <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
 
-    <!-- Canonical -->
-    <link rel="canonical" href="https://abdash.net" />
-
-    <!-- Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap"
-      rel="stylesheet"
-    />
-
-    <!-- Favicon -->
+    {firstFonts.map((href) => <link rel="preload" as="font" type="font/woff2" href={href} crossorigin />)}
     <link rel="icon" type="image/png" href="/favicon.png" />
 
-    <title>{title}</title>
-
-    <!-- JSON-LD Structured Data -->
-    <script
-      type="application/ld+json"
-      set:html={JSON.stringify({
-        "@context": "https://schema.org",
-        "@type": "Person",
-        name: "Abdulrahman Mahmutoglu",
-        alternateName: "abdash",
-        url: "https://abdash.net",
-        jobTitle: "Senior AI Fullstack Engineer",
-        worksFor: {
-          "@type": "Organization",
-          name: "Apex Health",
-        },
-        sameAs: ["https://github.com/AbdAsh", "https://linkedin.com/in/abdash"],
-        knowsAbout: [
-          "Agentic AI",
-          "Large Language Models",
-          "Retrieval-Augmented Generation",
-          "Vector Databases",
-          "Frontend Development",
-          "Vue.js",
-          "React",
-          "Svelte",
-          "Astro",
-          "n8n",
-        ],
-      })}
-    ></script>
+    <script type="application/ld+json" set:html={JSON.stringify(person)} />
   </head>
   <body>
-    <Loader />
     <slot />
   </body>
 </html>

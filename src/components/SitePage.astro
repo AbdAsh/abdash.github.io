@@ -1,0 +1,76 @@
+---
+/**
+ * The whole page, in the language of the route that renders it.
+ *
+ * After the content come the three things the browser needs: both string
+ * tables and the figures' icons as data, the handler for the old dashboard's
+ * ?tab= links, and the page's one script.
+ */
+import Header from './Header.astro'
+import Footer from './Footer.astro'
+import T from './T.astro'
+import Intro from './sections/Intro.astro'
+import How from './sections/How.astro'
+import Experience from './sections/Experience.astro'
+import Labs from './sections/Labs.astro'
+import Projects from './sections/Projects.astro'
+import Interview from './sections/Interview.astro'
+import Skills from './sections/Skills.astro'
+import Contact from './sections/Contact.astro'
+import { tables } from '../i18n'
+import { figureIcons } from '../lib/icons'
+import { TAB_TO_HASH } from '../lib/legacy'
+
+/** Data embedded in a script element must not be able to close it. */
+const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
+---
+
+<T as="a" class="skip" href="#main" k="skip" />
+
+<Header />
+
+<main id="main">
+  <Intro />
+  <How />
+  <Experience />
+  <Labs />
+  <Projects />
+  <Interview />
+  <Skills />
+  <Contact />
+</main>
+
+<Footer />
+
+<p class="sr" id="live" role="status" aria-live="polite"></p>
+
+<script type="application/json" id="i18n" set:html={json(tables)} />
+<script type="application/json" id="xf-icons" set:html={json(figureIcons())} />
+
+<!--
+  Old addresses. The dashboard's tabs were public links, and labs.abdash.net
+  still points at ?tab=ai. This runs before first paint, here rather than in the
+  page script, so the visitor arrives at the chapter instead of watching the
+  page jump to it.
+-->
+<script is:inline define:vars={{ map: TAB_TO_HASH }}>
+  ;(function () {
+    var query = new URLSearchParams(location.search)
+    var tab = query.get('tab')
+    if (tab === null) return
+    var hash = Object.prototype.hasOwnProperty.call(map, tab) ? map[tab] : ''
+    query.delete('tab')
+    var rest = query.toString()
+    try {
+      history.replaceState(history.state, '', location.pathname + (rest ? '?' + rest : '') + (hash || location.hash))
+    } catch (e) {
+      /* replaceState is refused on some sandboxed origins; the scroll below still happens */
+    }
+    var target = hash && document.getElementById(hash.slice(1))
+    if (target) target.scrollIntoView({ block: 'start', behavior: 'instant' })
+  })()
+</script>
+
+<script>
+  import '../scripts/site.ts'
+</script>

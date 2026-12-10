@@ -1,0 +1,45 @@
+/*
+ * Page motion. With data-motion="reduced" on <html> none of it runs: reveals are
+ * simply there, and the language and theme changes are instant.
+ */
+
+/* Motion: one-shot reveals travel 16px from the start side, so they mirror */
+html.js:not([data-motion='reduced']) [data-r] {
+  opacity: 0;
+  translate: calc(-16px * var(--dir)) 0;
+  transition:
+    opacity var(--t-enter) var(--e-out),
+    translate var(--t-enter) var(--e-out);
+  transition-delay: calc(min(var(--i, 0), 6) * var(--stagger));
+}
+
+html.js:not([data-motion='reduced']) [data-r].in {
+  opacity: 1;
+  translate: 0 0;
+}
+
+/* theme change and the language mirror are one cross-fade each */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--t-base);
+  animation-timing-function: var(--e-standard);
+}
+
+html.vt-lang::view-transition-old(root),
+html.vt-lang::view-transition-new(root) {
+  animation-duration: 360ms;
+}
+
+html.lang-fade main {
+  animation: fade var(--t-base) var(--e-standard) both;
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}

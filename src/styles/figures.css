@@ -1,0 +1,1067 @@
+/*
+ * Explainer figures: rounded, icon-led boxes on a quiet canvas, soft regions,
+ * and wires that draw themselves. The markup comes from src/figures/fmt.ts (the
+ * frame) and src/figures/engine.js (everything on the stage).
+ *
+ * Every colour comes from the page's tokens. Sizes are in rows and columns of
+ * the stage's grid, and the stage switches to its narrow grid by container
+ * width, not by viewport, so a figure in a half-width column reflows on its own.
+ */
+/* Without scripts there is nothing to draw the boxes and wires: the steps, written out beside each figure, carry it. */
+html:not(.js) figure.xf {
+  display: none;
+}
+
+.xf {
+  margin: 0;
+  min-inline-size: 0;
+}
+
+.xf-frame {
+  container: xf / inline-size;
+  --xf-bg: var(--surface);
+  overflow: hidden;
+  background: var(--xf-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh);
+}
+
+.xf-stage {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 12), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--rows, 8), var(--rh, 29px));
+  padding: 24px 22px;
+  direction: inherit;
+  background-image: radial-gradient(
+    circle at 1px 1px,
+    color-mix(in srgb, var(--ink-3) 17%, transparent) 1px,
+    transparent 1.4px
+  );
+  background-size: 16px 16px;
+  background-position: 11px 12px;
+}
+
+.xf--mini .xf-stage {
+  --rh: 27px;
+  padding: 20px 18px;
+}
+
+.xf--scene .xf-stage {
+  --rh: 32px;
+  padding: 28px 26px;
+}
+
+/* ---- nodes ---- */
+.xf-n,
+.xf-g {
+  grid-column: var(--c) / span var(--w);
+  grid-row: var(--r) / span var(--h);
+  position: relative;
+  min-inline-size: 0;
+}
+
+.xf-n {
+  --bc: var(--line-2);
+  --nf: var(--surface);
+  --fg: var(--ink);
+  --fg2: var(--ink-2);
+  --chip: var(--fill);
+  --chipfg: var(--ink-2);
+  --ring: 0 0 0 0 transparent;
+  --stack: 0 0 0 0 transparent;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 4px 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--bc);
+  border-radius: var(--r-sm);
+  background: var(--nf);
+  color: var(--fg);
+  text-align: center;
+  box-shadow:
+    var(--ring),
+    var(--stack),
+    0 1px 1.5px color-mix(in srgb, var(--ink) 7%, transparent);
+}
+
+:root[data-theme='dark'] .xf-n {
+  box-shadow: var(--ring), var(--stack);
+}
+
+.xf-tx {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  gap: 1px;
+}
+
+.xf-n.has-ic {
+  text-align: start;
+}
+
+.xf-n.tall {
+  flex-direction: column;
+  text-align: center;
+  gap: 6px;
+}
+
+/* set by the engine when a label would not fit: first the icon goes, then the type gets smaller; words never break unless nothing else works */
+.xf-n.no-ic > .xf-ic {
+  display: none;
+}
+
+.xf-n.no-ic {
+  text-align: center;
+}
+
+.xf-n.sm .xf-l {
+  font-size: 0.71875rem;
+  line-height: 1.18;
+  overflow-wrap: anywhere;
+}
+
+.xf-n.sm .xf-m {
+  font-size: 0.625rem;
+  overflow-wrap: anywhere;
+}
+
+.xf-l {
+  display: block;
+  max-inline-size: 100%;
+  font-family: var(--f-text);
+  font-weight: 600;
+  font-size: 0.8125rem;
+  line-height: 1.22;
+  overflow-wrap: normal;
+}
+
+.xf-m {
+  display: block;
+  max-inline-size: 100%;
+  font-family: var(--f-mono);
+  font-weight: 400;
+  font-size: 0.6875rem;
+  line-height: 1.3;
+  color: var(--fg2);
+  overflow-wrap: normal;
+}
+
+.xf--mini .xf-l {
+  font-size: 0.78125rem;
+}
+
+.xf--mini .xf-m {
+  font-size: 0.65625rem;
+}
+
+.xf--scene .xf-l {
+  font-size: 0.875rem;
+}
+
+.xf--scene .xf-m {
+  font-size: 0.75rem;
+}
+
+[lang='ar'] .xf-l,
+[lang='ar'] .xf-m,
+[lang='ar'] .xf-el,
+[lang='ar'] .xf-gl {
+  font-family: var(--f-arab);
+  letter-spacing: 0;
+  line-height: 1.32;
+}
+
+[lang='ar'] .xf-m,
+[lang='ar'] .xf-el,
+[lang='ar'] .xf-gl {
+  font-size: 0.75rem;
+}
+
+/* the icon sits in a small rounded chip, tinted to match the node */
+.xf-ic {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  border-radius: 7px;
+  background: var(--chip);
+  color: var(--chipfg);
+}
+
+.xf-ic svg {
+  inline-size: 15px;
+  block-size: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.xf--mini .xf-ic {
+  inline-size: 22px;
+  block-size: 22px;
+  border-radius: 6px;
+}
+
+.xf--mini .xf-ic svg {
+  inline-size: 14px;
+  block-size: 14px;
+}
+
+.xf--scene .xf-ic {
+  inline-size: 27px;
+  block-size: 27px;
+  border-radius: 8px;
+}
+
+.xf--scene .xf-ic svg {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+/* tones */
+.xf-n.t-soft {
+  --nf: var(--accent-soft);
+  --bc: color-mix(in srgb, var(--accent-ink) 48%, var(--accent-soft));
+  --chip: color-mix(in srgb, var(--accent) 24%, var(--surface));
+  --chipfg: var(--accent-ink);
+}
+
+.xf-n.t-accent {
+  --nf: var(--accent);
+  --bc: var(--accent);
+  --fg: var(--on-accent);
+  --fg2: var(--on-accent);
+  --chip: color-mix(in srgb, var(--on-accent) 13%, transparent);
+  --chipfg: var(--on-accent);
+}
+
+.xf-n.t-ink {
+  --nf: var(--ink);
+  --bc: var(--ink);
+  --fg: var(--bg);
+  --fg2: var(--bg);
+  --chip: color-mix(in srgb, var(--bg) 16%, transparent);
+  --chipfg: var(--bg);
+}
+
+.xf-n.t-thread {
+  --nf: color-mix(in srgb, var(--accent-2) 8%, var(--surface));
+  --bc: color-mix(in srgb, var(--accent-2-ink) 50%, var(--surface));
+  --chip: color-mix(in srgb, var(--accent-2) 15%, var(--surface));
+  --chipfg: var(--accent-2-ink);
+}
+
+.xf-n.t-mute {
+  --nf: var(--bg-2);
+  --bc: var(--line-2);
+  --fg: var(--ink-2);
+  border-style: dashed;
+  box-shadow: var(--ring);
+}
+
+/* kinds: the icon says what the thing is; a few kinds also change the outline */
+.xf-n.k-pill,
+.xf-n.k-check {
+  border-radius: var(--r-pill);
+  padding-inline: 12px;
+}
+
+.xf-n.k-check .xf-ic {
+  inline-size: 20px;
+  block-size: 20px;
+  border-radius: 50%;
+}
+
+.xf-n.k-check .xf-ic svg {
+  inline-size: 13px;
+  block-size: 13px;
+  stroke-width: 2.4;
+}
+
+/* In the pinned scene the four guarantees share a narrow column. Two pixels less padding each side
+   lets the longest of them, one unbreakable word, keep the same type size as the other three. */
+.xf--scene .xf-n.k-check {
+  padding-inline: 10px;
+}
+
+.xf-n.k-check.sm {
+  gap: 5px;
+  padding-inline: 9px;
+}
+
+.xf-n.k-check.sm .xf-ic {
+  inline-size: 14px;
+  block-size: 14px;
+  background: none;
+}
+
+.xf-n.k-phone {
+  border-radius: var(--r-md);
+  flex-direction: column;
+  text-align: center;
+  gap: 6px;
+}
+
+.xf-n.k-stack {
+  --stack:
+    calc(3px * var(--dir, 1)) 3px 0 -1px var(--nf), calc(3px * var(--dir, 1)) 3px 0 0 var(--bc);
+}
+
+.xf-n.k-gate {
+  border-width: 1px;
+  outline: 1px solid var(--bc);
+  outline-offset: 2px;
+}
+
+.xf-n.k-gate.t-plain {
+  --nf: var(--ink);
+  --bc: var(--ink);
+  --fg: var(--bg);
+  --fg2: var(--bg);
+  --chip: color-mix(in srgb, var(--bg) 16%, transparent);
+  --chipfg: var(--bg);
+}
+
+.xf-n.k-gate.t-soft {
+  --nf: var(--accent-ink);
+  --bc: var(--accent-ink);
+  --fg: var(--surface);
+  --fg2: var(--surface);
+  --chip: color-mix(in srgb, var(--surface) 18%, transparent);
+  --chipfg: var(--surface);
+}
+
+.xf-n.k-gate.t-thread {
+  --nf: var(--accent-2);
+  --bc: var(--accent-2);
+  --fg: var(--on-accent-2);
+  --fg2: var(--on-accent-2);
+  --chip: color-mix(in srgb, var(--on-accent-2) 16%, transparent);
+  --chipfg: var(--on-accent-2);
+}
+
+.xf-n.k-lane {
+  align-items: flex-start;
+  justify-content: flex-start;
+  text-align: start;
+  padding: 6px 10px;
+  border-style: dashed;
+  box-shadow: none;
+}
+
+.xf-n.k-lane .xf-l {
+  font-weight: 500;
+  font-size: 0.71875rem;
+  color: var(--fg2);
+}
+
+.xf-n.k-note {
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+  padding-inline: 2px;
+}
+
+.xf-n.k-note .xf-l {
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.xf-n.k-note.t-thread .xf-l {
+  color: var(--accent-2-ink);
+}
+
+.xf-n.k-note.t-soft .xf-l {
+  color: var(--accent-ink);
+}
+
+.xf-n.k-bar {
+  justify-content: flex-start;
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+  padding-inline: 0;
+  text-align: start;
+}
+
+.xf-n.k-bar::before {
+  content: '';
+  flex: none;
+  inline-size: calc(var(--xf-f, 0.5) * 62%);
+  block-size: 12px;
+  border-radius: var(--r-pill);
+  background: var(--xf-bar, var(--line-2));
+}
+
+.xf-n.k-bar.t-soft {
+  --xf-bar: var(--accent-ink);
+}
+
+.xf-n.k-bar.t-accent {
+  --xf-bar: var(--accent);
+  --fg: var(--ink);
+  --fg2: var(--ink-2);
+}
+
+.xf-n.k-bar.t-thread {
+  --xf-bar: var(--accent-2);
+}
+
+.xf-n.k-bar.t-mute {
+  --xf-bar: var(--line);
+}
+
+.xf-n.k-bar .xf-l {
+  font-weight: 500;
+  font-size: 0.75rem;
+}
+
+.xf-n.k-dot {
+  flex-direction: column;
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+  gap: 5px;
+  padding: 0;
+  text-align: center;
+}
+
+.xf-n.k-dot.lp-t {
+  flex-direction: column-reverse;
+}
+
+.xf-n.k-dot.lp-e {
+  flex-direction: row;
+  gap: 8px;
+  text-align: start;
+}
+
+.xf-n.k-dot.lp-s {
+  flex-direction: row-reverse;
+  gap: 8px;
+  text-align: end;
+}
+
+.xf-dotc {
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  border: 1.5px solid var(--dotb, var(--ink-3));
+  border-radius: 50%;
+  background: var(--dotfill, var(--surface));
+}
+
+.xf-n.k-dot.t-soft {
+  --dotfill: var(--accent-soft);
+  --dotb: var(--accent-ink);
+}
+
+.xf-n.k-dot.t-accent {
+  --dotfill: var(--accent);
+  --dotb: var(--accent);
+  --fg: var(--ink);
+  --fg2: var(--ink-2);
+}
+
+.xf-n.k-dot.t-ink {
+  --dotfill: var(--ink);
+  --dotb: var(--ink);
+  --fg: var(--ink);
+  --fg2: var(--ink-2);
+}
+
+.xf-n.k-dot.t-thread {
+  --dotfill: var(--accent-2);
+  --dotb: var(--accent-2);
+}
+
+.xf-n.al-s {
+  justify-content: flex-start;
+  text-align: start;
+}
+
+.xf-n.al-e {
+  justify-content: flex-end;
+  text-align: end;
+}
+
+/* regions: a soft tinted area behind the nodes it holds, with a small label */
+.xf-g {
+  z-index: 0;
+  margin-block: calc(2px - var(--gt, 0px)) calc(2px - var(--gb, 0px));
+  margin-inline: calc(3px - var(--gs, 0px)) calc(3px - var(--ge, 0px));
+  border: 1px solid color-mix(in srgb, var(--ink-3) 20%, var(--xf-bg));
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--bg-2) 86%, var(--xf-bg));
+}
+
+.xf-g.t-soft {
+  border-color: color-mix(in srgb, var(--accent-ink) 24%, var(--xf-bg));
+  background: color-mix(in srgb, var(--accent-soft) 62%, var(--xf-bg));
+}
+
+.xf-g.t-thread {
+  border-color: color-mix(in srgb, var(--accent-2-ink) 26%, var(--xf-bg));
+  background: color-mix(in srgb, var(--accent-2) 5%, var(--xf-bg));
+}
+
+.xf-g.t-plain {
+  background: var(--xf-bg);
+  border-style: dashed;
+  border-color: var(--line-2);
+}
+
+.xf-gl {
+  position: absolute;
+  inset-block-start: 7px;
+  inset-inline-start: 12px;
+  max-inline-size: calc(100% - 24px);
+  font-family: var(--f-text);
+  font-weight: 500;
+  font-size: 0.71875rem;
+  line-height: 1.3;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.xf-g.lb-b .xf-gl {
+  inset-block-start: auto;
+  inset-block-end: 7px;
+}
+
+.xf-g.lb-e .xf-gl {
+  inset-inline-start: auto;
+  inset-inline-end: 12px;
+}
+
+/* ---- wires ---- */
+.xf-wires {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.xf-w {
+  --wc: color-mix(in srgb, var(--ink-3) 88%, var(--xf-bg));
+}
+
+.xf-w.t-soft,
+.xf-w.t-accent {
+  --wc: var(--accent-ink);
+}
+
+.xf-w.t-thread {
+  --wc: var(--accent-2-ink);
+}
+
+.xf-w.t-ink {
+  --wc: var(--ink);
+}
+
+.xf-w .ln {
+  fill: none;
+  stroke: var(--wc);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.xf-w .hd {
+  fill: var(--wc);
+  stroke: var(--wc);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.xf-w.k-dashed .ln {
+  stroke-dasharray: 1 5;
+  stroke-width: 1.75;
+}
+
+.xf-el {
+  position: absolute;
+  z-index: 3;
+  translate: -50% -50%;
+  padding: 1px 8px;
+  border: 1px solid color-mix(in srgb, var(--ink-3) 22%, var(--xf-bg));
+  border-radius: var(--r-pill);
+  background: var(--xf-bg);
+  font-family: var(--f-text);
+  font-weight: 500;
+  font-size: 0.6875rem;
+  line-height: 1.4;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+/* ---- step states ---- */
+.xf .is-off {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.xf-n.is-new {
+  --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.xf-n.is-new.t-thread {
+  --ring: 0 0 0 3px color-mix(in srgb, var(--accent-2) 24%, transparent);
+}
+
+html:not([data-motion='reduced']) .xf-n,
+html:not([data-motion='reduced']) .xf-g {
+  transition:
+    opacity var(--t-enter) var(--e-out) calc(var(--xf-i, 0) * var(--stagger)),
+    translate var(--t-enter) var(--e-out) calc(var(--xf-i, 0) * var(--stagger)),
+    box-shadow var(--t-base) var(--e-standard),
+    visibility 0s;
+}
+
+html:not([data-motion='reduced']) .xf-n.is-off,
+html:not([data-motion='reduced']) .xf-g.is-off {
+  translate: 0 8px;
+  transition:
+    opacity var(--t-exit) var(--e-in),
+    translate var(--t-exit) var(--e-in),
+    visibility 0s linear var(--t-exit);
+}
+
+html:not([data-motion='reduced']) .xf-el {
+  transition:
+    opacity var(--t-enter) var(--e-out) 320ms,
+    visibility 0s;
+}
+
+html:not([data-motion='reduced']) .xf-el.is-off {
+  transition:
+    opacity var(--t-exit) var(--e-in),
+    visibility 0s linear var(--t-exit);
+}
+
+html:not([data-motion='reduced']) .xf-w:not(.k-dashed) .ln {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset var(--t-emphasis) var(--e-standard) 140ms;
+}
+
+html:not([data-motion='reduced']) .xf-w.is-off:not(.k-dashed) .ln {
+  stroke-dashoffset: 1;
+  transition: none;
+}
+
+html:not([data-motion='reduced']) .xf-w .hd {
+  transition: opacity var(--t-base) var(--e-out) 520ms;
+}
+
+html:not([data-motion='reduced']) .xf-w.k-dashed {
+  transition:
+    opacity var(--t-enter) var(--e-out) 200ms,
+    visibility 0s;
+}
+
+html:not([data-motion='reduced']) .xf-w.is-off .hd {
+  opacity: 0;
+  transition: none;
+}
+
+.xf.is-busy .xf-n,
+.xf.is-busy .xf-g,
+.xf.is-busy .xf-el,
+.xf.is-busy .xf-w .ln,
+.xf.is-busy .xf-w .hd,
+.xf.is-busy .xf-w {
+  transition: none !important;
+}
+
+/* ---- caption and step control ---- */
+.xf-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-block-size: 52px;
+  padding-block: 8px;
+  padding-inline: 18px 10px;
+  border-block-start: 1px solid var(--line);
+  background: var(--xf-bg);
+}
+
+.xf-cap {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+
+.xf-num {
+  display: inline-block;
+  margin-inline-end: 8px;
+  padding: 1px 8px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--accent-2) 9%, var(--xf-bg));
+  font-family: var(--f-mono);
+  font-weight: 500;
+  font-size: 0.71875rem;
+  line-height: 1.5;
+  color: var(--accent-2-ink);
+  white-space: nowrap;
+}
+
+[lang='ar'] .xf-num {
+  font-family: var(--f-arab);
+  font-size: 0.78125rem;
+}
+
+.xf-ctl {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--r-pill);
+  background: var(--fill);
+}
+
+.xf-b {
+  display: inline-grid;
+  grid-auto-flow: column;
+  place-items: center;
+  gap: 6px;
+  min-inline-size: 32px;
+  min-block-size: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color var(--t-fast) var(--e-micro),
+    color var(--t-fast) var(--e-micro),
+    translate var(--t-instant) var(--e-micro);
+}
+
+.xf-b svg {
+  inline-size: 16px;
+  block-size: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.xf-b:hover:not([disabled]) {
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.xf-b:active:not([disabled]) {
+  translate: 0 1px;
+}
+
+.xf-b[disabled] {
+  color: var(--ink-3);
+  opacity: 0.45;
+  cursor: default;
+}
+
+[dir='rtl'] .xf-b .flip {
+  transform: scaleX(-1);
+}
+
+.xf-dots {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 4px;
+}
+
+.xf-dots i {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--ink-3) 34%, transparent);
+}
+
+.xf-dots i.on {
+  background: var(--ink-3);
+}
+
+.xf-dots i.cur {
+  inline-size: 16px;
+  background: var(--accent-2);
+}
+
+html:not([data-motion='reduced']) .xf-dots i {
+  transition:
+    inline-size var(--t-base) var(--e-standard),
+    background-color var(--t-base) var(--e-standard);
+}
+
+.xf-replay {
+  margin-inline-start: 2px;
+  padding-inline: 10px 12px;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.xf-replay:hover:not([disabled]) {
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--ink-3);
+}
+
+@media (pointer: coarse) {
+  .xf-b {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+}
+
+.xf[data-fixed] .xf-ctl,
+.xf[data-mode='pin'] .xf-ctl {
+  display: none;
+}
+
+.xf[data-fixed] .xf-bar,
+.xf[data-mode='pin'] .xf-bar {
+  padding-inline: 18px;
+}
+
+.xf-live,
+.xf-sr {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- the ordered list of steps beside a figure ---- */
+.xf-steps {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.xf-steps li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: start;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  cursor: pointer;
+}
+
+.xf-sn {
+  display: grid;
+  place-items: center;
+  inline-size: 26px;
+  block-size: 26px;
+  border-radius: 50%;
+  background: var(--fill-2);
+  font-family: var(--f-mono);
+  font-weight: 500;
+  font-size: 0.75rem;
+  line-height: 1;
+  color: var(--ink);
+}
+
+.xf-st {
+  display: block;
+  font-weight: 600;
+  font-size: 1rem;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.xf-steps p {
+  margin: 2px 0 0;
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  color: var(--ink-2);
+  max-inline-size: 56ch;
+}
+
+[lang='ar'] .xf-steps p {
+  line-height: 1.85;
+}
+
+.xf-steps li:hover {
+  background: var(--fill);
+}
+
+.xf-steps li[aria-current='step'] {
+  background: color-mix(in srgb, var(--accent-2) 6%, transparent);
+}
+
+.xf-steps li[aria-current='step'] .xf-sn {
+  background: var(--accent-2);
+  color: var(--on-accent-2);
+}
+
+.xf-steps--sm li {
+  padding-block: 8px;
+}
+
+.xf-steps--sm .xf-st {
+  font-size: 0.9375rem;
+}
+
+.xf-steps--sm p {
+  font-size: 0.875rem;
+}
+
+html:not([data-motion='reduced']) .xf-steps li,
+html:not([data-motion='reduced']) .xf-sn {
+  transition:
+    background-color var(--t-base) var(--e-standard),
+    color var(--t-base) var(--e-standard);
+}
+
+/* words drawn the same way as the part they name */
+.xf-k {
+  display: inline;
+  padding: 1px 6px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-xs);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 0.92em;
+  line-height: 1.3;
+  white-space: nowrap;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.xf-k.t-soft {
+  border-color: color-mix(in srgb, var(--accent-ink) 48%, var(--accent-soft));
+  background: var(--accent-soft);
+}
+
+.xf-k.t-accent {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.xf-k.t-ink {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.xf-k.t-thread {
+  border-color: color-mix(in srgb, var(--accent-2-ink) 50%, var(--surface));
+  background: color-mix(in srgb, var(--accent-2) 8%, var(--surface));
+}
+
+.xf-k.t-mute {
+  border-style: dashed;
+  background: var(--bg-2);
+}
+
+.xf-k.t-frame {
+  border-color: color-mix(in srgb, var(--ink-3) 30%, var(--surface));
+  background: var(--bg-2);
+}
+
+/* narrow containers use the figure's second layout */
+@container xf (max-width: 430px) {
+  .xf-stage {
+    grid-template-columns: repeat(var(--ncols, var(--cols, 12)), minmax(0, 1fr));
+    grid-template-rows: repeat(var(--nrows, var(--rows, 8)), var(--rh, 29px));
+    padding: 18px 12px;
+  }
+
+  .xf-n,
+  .xf-g {
+    grid-column: var(--nc, var(--c)) / span var(--nw, var(--w));
+    grid-row: var(--nr, var(--r)) / span var(--nh, var(--h));
+  }
+
+  .xf-n {
+    margin: 4px 5px;
+    padding-inline: 8px;
+    gap: 6px;
+  }
+
+  .xf-g {
+    margin-block: calc(2px - var(--ngt, 0px)) calc(2px - var(--ngb, 0px));
+    margin-inline: calc(3px - var(--ngs, 0px)) calc(3px - var(--nge, 0px));
+  }
+
+  .xf-n.tall {
+    flex-direction: row;
+    text-align: start;
+  }
+
+  .xf-n.tall.no-ic {
+    text-align: center;
+  }
+
+  .xf-n.ntall {
+    flex-direction: column;
+    text-align: center;
+    gap: 6px;
+  }
+
+  .xf-n.n-hide,
+  .xf-g.n-hide {
+    display: none;
+  }
+
+  .xf-n.k-dot.nlp-t {
+    flex-direction: column-reverse;
+    gap: 5px;
+    text-align: center;
+  }
+
+  .xf-n.k-dot.nlp-b {
+    flex-direction: column;
+    gap: 5px;
+    text-align: center;
+  }
+
+  .xf-bar {
+    flex-wrap: wrap;
+    row-gap: 6px;
+    padding-inline: 14px 10px;
+  }
+
+  .xf-cap {
+    flex-basis: 100%;
+  }
+
+  .xf-ctl {
+    margin-inline-start: auto;
+  }
+}
+
+@media print {
+  .xf-ctl {
+    display: none;
+  }
+}

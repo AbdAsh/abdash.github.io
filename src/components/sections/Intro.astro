@@ -1,0 +1,63 @@
+---
+/**
+ * 01 Intro: who this is, on both sides of the logo. The reading side holds the
+ * page's language; the far side holds the same identity in the other language,
+ * with the switch that mirrors the page.
+ */
+import Icon from '../Icon.astro'
+import Logo from '../Logo.astro'
+import T from '../T.astro'
+import { featuredLab, jobs, labs, stats } from '../../data/site'
+import { STAT_ICON } from '../../lib/icons'
+import { PATHS, dir, other, t, type Lang } from '../../i18n'
+
+const lang = (Astro.currentLocale ?? 'en') as Lang
+const o = other(lang)
+const current = jobs.find((j) => /present/i.test(j.period))!
+const lab = labs.find((l) => l.id === featuredLab)!
+---
+
+<section class="hero" id="top" data-n="01" aria-labelledby="h-name">
+  <div class="wrap">
+    <div class="hero__grid">
+      <div class="hero__main">
+        <T as="p" class="eyebrow" k="hero.role" />
+        <T as="h1" id="h-name" k="hero.name" />
+        <T as="p" class="lead" k="hero.lead" />
+        <ul class="facts">
+          <li class="facts__av"><span class="dot" aria-hidden="true"></span><T k="hero.avail" /></li>
+          <li><Icon name="map-pin" class="ic--sm" /><T k={`place.${current.place}`} /></li>
+        </ul>
+        <p class="hero__cta">
+          <a class="btn" href={lab.url} target="_blank" rel="noopener"><T k="hero.cta1" /><Icon name="arrow-up-right" class="ic-dir" /><T class="sr" k="newtab" /></a>
+          <a class="btn btn--line" href="#interview"><T k="hero.cta2" /><Icon name="arrow-down" /></a>
+        </p>
+      </div>
+      <div class="hero__axis">
+        <span class="tile tile--lg"><Logo alt="abdash logo" width={168} height={120} /></span>
+        <i class="hero__thread" aria-hidden="true"></i>
+      </div>
+      <div class="echo" id="echo" lang={o} dir={dir(o)}>
+        <p class="eyebrow" data-echo="echo.label" set:html={t(o, 'echo.label')} />
+        <p class="echo__name" data-echo="hero.name" set:html={t(o, 'hero.name')} />
+        <p class="echo__role" data-echo="hero.role" set:html={t(o, 'hero.role')} />
+        <a class="btn btn--line" href={PATHS[o]} hreflang={o} data-switch><Icon name="flip-horizontal-2" /><span data-echo="echo.cta" set:html={t(o, 'echo.cta')} /></a>
+        <T as="p" class="echo__cap" id="echo-cap" lang={lang} dir={dir(lang)} k="echo.cap" />
+      </div>
+    </div>
+    <dl class="nums">
+      {
+        stats.map((s) => (
+          <div class="num">
+            <Icon name={STAT_ICON[s.id]} class="ic--sm" /><T as="dt" k={`num.${s.id}`} /><dd><bdi dir="ltr">{s.value}</bdi></dd>
+          </div>
+        ))
+      }
+    </dl>
+    <div class="hero__next">
+      <p><i class="thread" aria-hidden="true"></i><T k="next.t" /></p>
+      <i class="hero__next-ax" aria-hidden="true"></i>
+      <p class="hero__next-a"><a href="#how"><T k="next.a" /><Icon name="arrow-down" /></a></p>
+    </div>
+  </div>
+</section>

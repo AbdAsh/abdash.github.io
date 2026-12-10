@@ -1,0 +1,15 @@
+/*
+ * The site's stylesheet, in cascade order.
+ *
+ * Everything is global on purpose. The language switch replaces the inner HTML
+ * of translated elements, and component-scoped styles would not reach what it
+ * puts there.
+ */
+@import './fonts.css';
+@import './tokens.css';
+/* Figures come before the page's own styles: a chapter may adjust a figure it holds (its margin, its width) and must win. */
+@import './figures.css';
+@import './base.css';
+@import './chrome.css';
+@import './sections.css';
+@import './motion.css';

@@ -1,0 +1,40 @@
+---
+/**
+ * 06 Interview: the voice agent, beside a figure of how it works.
+ *
+ * The agent is the one React island on the page and loads when this chapter
+ * nears the viewport. It answers in English: its speech recognition, its voice,
+ * its dossier and its server prompt are all English. On the Arabic page the
+ * panel therefore stays left-to-right English, with one line above it saying so.
+ */
+import Figure from '../Figure.astro'
+import Kicker from '../Kicker.astro'
+import Steps from '../Steps.astro'
+import T from '../T.astro'
+import Concierge from '../concierge/Concierge'
+---
+
+<section class="sec sec--band" id="interview" data-n="06" aria-labelledby="h-iv">
+  <div class="wrap">
+    <div class="head" data-r>
+      <div>
+        <Kicker chapter="interview" k="k.iv" />
+        <T as="h2" id="h-iv" k="iv.h" />
+      </div>
+    </div>
+    <div class="iv">
+      <div class="iv__tell" data-r>
+        <div class="prose">
+          <T as="p" k="iv.p1" />
+          <T as="p" k="iv.p2" />
+        </div>
+        <Figure id="concierge" size="mini" />
+        <Steps id="concierge" small />
+      </div>
+      <div class="agent" data-r style="--i:1">
+        <T as="p" class="agent__note" k="iv.english" />
+        <div lang="en" dir="ltr"><Concierge client:visible /></div>
+      </div>
+    </div>
+  </div>
+</section>

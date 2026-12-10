@@ -1,0 +1,18 @@
+/*
+ * IBM Plex, served from this site: Serif for English headings, Sans for text,
+ * Mono for numbers and labels, Sans Arabic for Arabic.
+ *
+ * Each import declares every script the weight covers, with a unicode-range per
+ * script, so a visitor downloads only the files their page actually uses.
+ */
+@import '@fontsource/ibm-plex-sans/400.css';
+@import '@fontsource/ibm-plex-sans/500.css';
+@import '@fontsource/ibm-plex-sans/600.css';
+@import '@fontsource/ibm-plex-serif/400.css';
+@import '@fontsource/ibm-plex-serif/500.css';
+@import '@fontsource/ibm-plex-serif/600.css';
+@import '@fontsource/ibm-plex-mono/400.css';
+@import '@fontsource/ibm-plex-mono/500.css';
+@import '@fontsource/ibm-plex-sans-arabic/400.css';
+@import '@fontsource/ibm-plex-sans-arabic/500.css';
+@import '@fontsource/ibm-plex-sans-arabic/600.css';

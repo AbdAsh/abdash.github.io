@@ -1,0 +1,78 @@
+---
+/**
+ * 03 Experience: the roles, oldest first, down the spine. Each has a figure of
+ * what the work was and its steps beside it. Everything here is rendered from
+ * the jobs in src/data/site.ts.
+ */
+import Figure from '../Figure.astro'
+import Icon from '../Icon.astro'
+import Kicker from '../Kicker.astro'
+import Steps from '../Steps.astro'
+import T from '../T.astro'
+import { jobs } from '../../data/site'
+import { has, plain, type Lang } from '../../i18n'
+
+const lang = (Astro.currentLocale ?? 'en') as Lang
+const roles = [...jobs].reverse()
+const pad = (n: number) => String(n).padStart(2, '0')
+const isCurrent = (period: string) => /present/i.test(period)
+const [startOf, endOf] = [(p: string) => p.split(' – ')[0], (p: string) => p.split(' – ')[1]]
+---
+
+<section class="sec" id="experience" data-n="03" aria-labelledby="h-exp">
+  <div class="wrap">
+    <div class="head head--split" data-r>
+      <div>
+        <Kicker chapter="experience" k="k.exp" />
+        <T as="h2" id="h-exp" k="exp.h" />
+      </div>
+      <div>
+        <T as="p" class="exp__p" k="exp.p" />
+        <nav class="idx" aria-label={plain(lang, 'idx.aria')} data-i18n-a="aria-label:idx.aria">
+          <ol>
+            {
+              roles.map((j) => (
+                <li>
+                  <a href={`#x-${j.id}`}><bdi dir="ltr">{startOf(j.period).slice(3)} {j.short ?? j.company}</bdi>{isCurrent(j.period) && <T k="idx.now" />}</a>
+                </li>
+              ))
+            }
+          </ol>
+        </nav>
+      </div>
+    </div>
+    <div class="xps">
+      <div class="xps__rail" aria-hidden="true"><i class="xps__mark"></i></div>
+      {
+        roles.map((j, i) => (
+          <article class:list={['xp', isCurrent(j.period) && 'xp--now']} id={`x-${j.id}`} data-r>
+            <div class="xp__spine">
+              <p class="xp__date">
+                <Icon name="calendar" class="ic--sm" />{
+                  isCurrent(j.period) ? (
+                    <Fragment><bdi dir="ltr">{startOf(j.period)}</bdi> – <T k="present" /></Fragment>
+                  ) : (
+                    <bdi dir="ltr">{startOf(j.period)} – {endOf(j.period)}</bdi>
+                  )
+                }
+              </p>
+            </div>
+            <div class="xp__tell">
+              <p class="xp__where"><Icon name="map-pin" class="ic--sm" /><bdi dir="ltr">{pad(i + 1)} / {pad(roles.length)}</bdi> · <T k={`place.${j.place}`} /></p>
+              <T as="h3" k={`job.${j.id}.role`} />
+              <p class="xp__org">
+                <Icon name="building-2" class="ic--sm" /><bdi dir="ltr">{j.company}</bdi>
+                {j.promoted && <T class="xp__note" k="job.promoted" />}
+                {isCurrent(j.period) && <T class="xp__note" k="job.current" />}
+              </p>
+              <Steps id={j.id} />
+              {has(`job.${j.id}.more`) && <T as="p" class="xp__more" k={`job.${j.id}.more`} />}
+              <ul class="tags lat">{j.tags.map((tag) => <li>{tag}</li>)}</ul>
+            </div>
+            <div class="xp__show"><Figure id={j.id} /></div>
+          </article>
+        ))
+      }
+    </div>
+  </div>
+</section>

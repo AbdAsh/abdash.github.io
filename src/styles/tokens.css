@@ -1,0 +1,156 @@
+/*
+ * Design tokens.
+ *
+ * Colour is fourteen tokens per theme: a white page tinted a hair toward the
+ * logo's cool hue, the logo's navy as ink, a deep teal of the logo's hue for
+ * fills that carry white labels, and a wine "thread" for the spine, the current
+ * step and the guarantees in the figures. Shape, fills, the shadow and the spine
+ * are derived from those fourteen, so changing them restyles everything.
+ *
+ * Light is the default for every visitor. Dark is a choice (data-theme="dark"),
+ * never taken from the operating system.
+ */
+:root {
+  --bg: #fcfdfe;
+  --bg-2: #f1f4f8;
+  --surface: #ffffff;
+  --ink: #0a264f;
+  --ink-2: #3e4c63;
+  --ink-3: #586478;
+  --line: #dce2e9;
+  --accent: #007574;
+  --accent-ink: #006967;
+  --on-accent: #ffffff;
+  --accent-soft: #ddf5f3;
+  --accent-2: #7a2439;
+  --accent-2-ink: #7a2439;
+  --on-accent-2: #ffffff;
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  --bg: #07101c;
+  --bg-2: #0d1727;
+  --surface: #142031;
+  --ink: #e8ebf1;
+  --ink-2: #c9ced6;
+  --ink-3: #adb5c0;
+  --line: #293342;
+  --accent: #50c6c3;
+  --accent-ink: #7fdddb;
+  --on-accent: #07101c;
+  --accent-soft: #022d2c;
+  --accent-2: #c26578;
+  --accent-2-ink: #c46d7f;
+  --on-accent-2: #07101c;
+  color-scheme: dark;
+}
+
+:root {
+  /* Shape: one radius scale, used everywhere. */
+  --r-xs: 6px;
+  --r-sm: 10px;
+  --r-md: 14px;
+  --r-lg: 20px;
+  --r-xl: 28px;
+  --r-pill: 999px;
+
+  /* Quiet fills for chips, controls and hover, and a soft outline for shapes that also carry a label. */
+  --fill: color-mix(in srgb, var(--ink) 5%, var(--bg));
+  --fill-2: color-mix(in srgb, var(--ink) 10%, var(--bg));
+  --line-2: color-mix(in srgb, var(--ink-3) 58%, var(--bg));
+
+  /* The spine that runs down the centre of the page. */
+  --spine: color-mix(in srgb, var(--accent-2) 34%, var(--bg));
+
+  /* One low, tinted lift for things that sit above the page. Light theme only. */
+  --sh:
+    0 1px 2px color-mix(in srgb, var(--ink) 6%, transparent),
+    0 14px 30px -20px color-mix(in srgb, var(--ink) 28%, transparent);
+
+  /* Motion. */
+  --t-instant: 100ms;
+  --t-fast: 160ms;
+  --t-base: 240ms;
+  --t-enter: 400ms;
+  --t-exit: 200ms;
+  --t-emphasis: 600ms;
+  --stagger: 50ms;
+  --e-out: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --e-standard: cubic-bezier(0.2, 0, 0, 1);
+  --e-in: cubic-bezier(0.3, 0, 1, 1);
+  --e-micro: cubic-bezier(0.2, 0, 0.38, 0.9);
+
+  /* Type. The Arabic face follows each Latin one, so mixed text never falls back to a system font. */
+  --f-serif: 'IBM Plex Serif', 'IBM Plex Sans Arabic', Georgia, 'Times New Roman', serif;
+  --f-sans:
+    'IBM Plex Sans', 'IBM Plex Sans Arabic', system-ui, -apple-system, 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, sans-serif;
+  --f-arab:
+    'IBM Plex Sans Arabic', 'IBM Plex Sans', 'Noto Sans Arabic', 'Segoe UI', Tahoma, Arial,
+    sans-serif;
+  --f-mono:
+    'IBM Plex Mono', 'IBM Plex Sans Arabic', ui-monospace, SFMono-Regular, Menlo, Consolas,
+    monospace;
+  --fs-sm: 0.9375rem;
+  --fs-body: 1.0625rem;
+  --fs-lead: 1.1875rem;
+  --fs-h3: 1.5rem;
+  --fs-h2: clamp(1.875rem, 1.25rem + 2vw, 2.75rem);
+  --fs-h1: clamp(2.5rem, 4.4vw, 4rem);
+
+  /* Layout. --bar is the height of the header; anchors and the pinned figure clear it. */
+  --bar: 56px;
+  --pad: clamp(16px, 4vw, 40px);
+  --gap: clamp(32px, 5vw, 64px);
+
+  /* 1 when the page reads left to right, -1 when it reads right to left: anything that moves multiplies by it. */
+  --dir: 1;
+}
+
+:root[data-theme='dark'] {
+  --sh: none;
+  --fill: color-mix(in srgb, var(--ink) 8%, var(--bg));
+  --fill-2: color-mix(in srgb, var(--ink) 14%, var(--bg));
+}
+
+@media (min-width: 1100px) {
+  :root {
+    --bar: 64px;
+  }
+}
+
+/*
+ * Per language. These are set on [lang], not on :root, because the page holds a
+ * little of the other language too (the hero shows the name in both), and those
+ * islands carry their own lang attribute.
+ */
+[lang='en'] {
+  --f-display: var(--f-serif);
+  --f-text: var(--f-sans);
+  --f-meta: var(--f-mono);
+  --fs-meta: 0.8125rem;
+  --lh: 1.6;
+  --lh-h: 1.14;
+  --trk-h: -0.012em;
+  --w-h: 500;
+}
+
+[lang='ar'] {
+  --f-display: var(--f-arab);
+  --f-text: var(--f-arab);
+  --f-meta: var(--f-arab);
+  --fs-meta: 0.875rem;
+  --lh: 1.9;
+  --lh-h: 1.45;
+  --trk-h: 0em;
+  --w-h: 600;
+}
+
+[dir='ltr'] {
+  --dir: 1;
+}
+
+[dir='rtl'] {
+  --dir: -1;
+}

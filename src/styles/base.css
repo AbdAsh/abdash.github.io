@@ -1,0 +1,352 @@
+/*
+ * Reset, type, links, focus, icons, labels, buttons and the logo tile: the pieces
+ * every chapter is made of.
+ *
+ * Layout uses logical properties throughout (inline-start, block-end), so the
+ * whole page mirrors when <html dir> changes and nothing here names left or right.
+ */
+
+/* Base */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[lang] {
+  font-family: var(--f-text);
+  line-height: var(--lh);
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  scroll-padding-block-start: var(--bar);
+}
+
+html:not([data-motion='reduced']) {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: var(--fs-body);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow-wrap: break-word;
+}
+
+img,
+svg {
+  display: block;
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+ul,
+ol,
+dl,
+dd,
+figure {
+  margin: 0;
+}
+
+ul,
+ol {
+  padding: 0;
+  list-style: none;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+a {
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.22em;
+  transition: color var(--t-fast) var(--e-micro);
+  border-radius: 3px;
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px var(--bg);
+}
+
+.sr {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.wrap {
+  max-inline-size: 1280px;
+  margin-inline: auto;
+  padding-inline: var(--pad);
+}
+
+.ic {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: translate var(--t-fast) var(--e-micro);
+  inline-size: 18px;
+  block-size: 18px;
+  stroke-width: 1.75;
+}
+
+.ic--sm {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+[dir='rtl'] .ic-dir {
+  transform: scaleX(-1);
+}
+
+.skip {
+  position: fixed;
+  inset-block-start: 8px;
+  inset-inline-start: 8px;
+  z-index: 100;
+  padding: 12px 16px;
+  background: var(--ink);
+  color: var(--bg);
+  translate: 0 -200%;
+  border-radius: var(--r-pill);
+}
+
+.skip:focus {
+  translate: 0 0;
+}
+
+/* Type */
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--f-display);
+  font-weight: var(--w-h);
+  letter-spacing: var(--trk-h);
+  line-height: var(--lh-h);
+  text-wrap: balance;
+}
+
+h2 {
+  font-size: var(--fs-h2);
+  max-inline-size: 22ch;
+}
+
+h3 {
+  font-size: var(--fs-h3);
+}
+
+.kicker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-block-end: 16px;
+  font-weight: 600;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.kicker bdi {
+  font-weight: 500;
+  font-size: 0.8125rem;
+  color: var(--accent-2-ink);
+}
+
+.kic {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 34px;
+  block-size: 34px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--accent-2) 9%, var(--surface));
+  color: var(--accent-2-ink);
+}
+
+.kic--soft {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.thread {
+  flex: none;
+  inline-size: 32px;
+  block-size: 1px;
+  background: var(--accent-2);
+}
+
+.lead {
+  font-size: var(--fs-lead);
+  color: var(--ink-2);
+}
+
+.prose p {
+  max-inline-size: 62ch;
+  color: var(--ink-2);
+}
+
+.prose p + p {
+  margin-block-start: 1em;
+}
+
+.mono {
+  font-family: var(--f-mono);
+  font-size: var(--fs-meta);
+}
+
+.lat li {
+  unicode-bidi: plaintext;
+  inline-size: fit-content;
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tags li {
+  padding: 3px 11px;
+  border-radius: var(--r-pill);
+  background: var(--fill);
+  font-weight: 500;
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+.sec--band .tags li {
+  background: color-mix(in srgb, var(--ink) 8%, var(--bg-2));
+}
+
+.cat {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+  font-size: var(--fs-meta);
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.cat .ic,
+.xp__where .ic,
+.xp__org .ic,
+.facts .ic {
+  color: var(--ink-3);
+}
+
+/* numbers, dates and names kept in Latin script are set in the mono face */
+:is(.kicker, .cat, .xp__where, .xp__date, .idx) bdi {
+  font-family: var(--f-mono);
+}
+
+/* Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 48px;
+  padding: 10px 22px;
+  border: 1px solid transparent;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 500;
+  font-size: 1rem;
+  line-height: 1.3;
+  text-align: center;
+  text-decoration: none;
+  transition:
+    background-color var(--t-fast) var(--e-micro),
+    border-color var(--t-fast) var(--e-micro),
+    color var(--t-fast) var(--e-micro),
+    translate var(--t-instant) var(--e-micro);
+}
+
+.btn:hover {
+  background: color-mix(in srgb, var(--accent) 84%, var(--ink));
+  border-color: color-mix(in srgb, var(--accent) 84%, var(--ink));
+}
+
+.btn:active {
+  translate: 0 1px;
+}
+
+.btn--line {
+  background: var(--fill-2);
+  color: var(--ink);
+}
+
+.btn--line:hover {
+  background: color-mix(in srgb, var(--ink) 15%, var(--bg));
+  border-color: transparent;
+}
+
+.sec--band .btn--line {
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line-2);
+}
+
+.btn--sm {
+  min-block-size: 44px;
+  font-size: var(--fs-sm);
+  padding: 8px 16px;
+}
+
+a.btn:hover .ic-dir {
+  translate: calc(3px * var(--dir)) 0;
+}
+
+/* Logo tile (light in both themes, so the navy ribbons always read) */
+.tile {
+  display: inline-block;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  line-height: 0;
+}
+
+.tile img {
+  inline-size: 45px;
+  block-size: 32px;
+}
+
+:root[data-theme='dark'] .tile {
+  background: var(--ink);
+  border-color: var(--ink);
+}
