@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { askConcierge, ConciergeError, type Turn } from './ask'
 import { createVoiceLoop, isSpeechSupported, type VoiceLoop, type VoiceState } from './voice'
 import TextFallback from './TextFallback'
+import { AskForm, Chips, MicIcon, Transcript, Wave } from './parts'
+import { suggestions } from '../../data/site'
 import './concierge.css'
 
 /** Sessions are capped so an open tab cannot hold a microphone open all day. */
@@ -9,12 +11,6 @@ const SESSION_MS = 5 * 60 * 1000
 /** The countdown only appears near the end — a timer running the whole time
  *  makes a conversation feel like an exam. */
 const WARN_MS = 60 * 1000
-
-const SUGGESTIONS = [
-  'What does he do at Cybernetic Labs?',
-  'What is he building on the AI tab?',
-  'What is he strongest at?',
-]
 
 const STATUS: Record<VoiceState, string> = {
   idle: 'Ready',
@@ -25,15 +21,18 @@ const STATUS: Record<VoiceState, string> = {
 
 type Screen = 'idle' | 'voice' | 'text'
 
-function MicIcon() {
-  return (
-    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="9" y="2" width="6" height="11" rx="3" />
-      <path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4" />
-    </svg>
-  )
-}
-
+/**
+ * The voice agent's panel.
+ *
+ * One frame for all three screens, so nothing jumps when a visitor starts
+ * talking or switches to typing: a title bar with the agent's state, the
+ * transcript, the prepared questions, a typed-question form, and a footer with
+ * the privacy note and whatever the current screen can do next.
+ *
+ * A question, prepared or typed, always works. Before a session it starts one
+ * (voice where the browser can, typed where it cannot); during a voice session
+ * it goes through the same turn machinery as speech.
+ */
 export default function Concierge() {
   const [screen, setScreen] = useState<Screen>('idle')
   const [supported, setSupported] = useState(false)
@@ -49,16 +48,13 @@ export default function Concierge() {
   const loopRef = useRef<VoiceLoop | null>(null)
   const historyRef = useRef<Turn[]>([])
   historyRef.current = messages
-  const logRef = useRef<HTMLDivElement>(null)
+  const partialRef = useRef('')
+  partialRef.current = partial
 
   // Feature detection has to wait for the client; on the server there is no
   // window, and rendering "unsupported" into the static HTML would be wrong for
   // most visitors.
   useEffect(() => setSupported(isSpeechSupported()), [])
-
-  useEffect(() => {
-    logRef.current?.scrollTo({ top: logRef.current.scrollHeight })
-  }, [messages, partial, interim])
 
   const endVoice = useCallback(() => {
     loopRef.current?.stop()
@@ -68,8 +64,8 @@ export default function Concierge() {
     setState('idle')
   }, [])
 
-  // Stop the microphone if the component goes away for any reason — a tab
-  // switch, a navigation, a hot reload. Nothing should outlive the widget.
+  // Stop the microphone if the component goes away for any reason — a
+  // navigation, a hot reload. Nothing should outlive the widget.
   useEffect(() => () => endVoice(), [endVoice])
 
   const startVoice = useCallback(
@@ -127,13 +123,35 @@ export default function Concierge() {
     [],
   )
 
-  /** A suggestion chip: voice if the browser can, typed if it cannot. */
+  /** A question asked before any session: voice if the browser can, typed if it cannot. */
   const startWith = (question: string) => {
     if (supported) startVoice(question)
     else {
       setPending(question)
       setScreen('text')
     }
+  }
+
+  /**
+   * Leave voice for typing, keeping the conversation. An answer still being
+   * spoken has not been added to the transcript yet (that happens when the loop
+   * goes back to listening), so it is kept here; otherwise the typed screen
+   * would open on a question with no answer under it.
+   */
+  const toTyping = () => {
+    const spoken = partialRef.current.trim()
+    endVoice()
+    if (spoken) setMessages((prev) => [...prev, { role: 'assistant', content: spoken }])
+    setScreen('text')
+  }
+
+  /** Back to the start. The pending question goes too, or the next session would ask it again. */
+  const end = () => {
+    endVoice()
+    setScreen('idle')
+    setMessages([])
+    setPending(undefined)
+    setError(null)
   }
 
   // Session cap.
@@ -144,162 +162,114 @@ export default function Concierge() {
       const left = deadline - Date.now()
       setRemainingMs(left)
       if (left <= 0) {
-        endVoice()
-        setScreen('text')
-        setError('That is five minutes — the voice session has ended. You can keep going by typing.')
+        toTyping()
+        setError('That is five minutes: the voice session has ended. You can keep going by typing.')
       }
     }, 1000)
     return () => clearInterval(tick)
-  }, [screen, endVoice])
+    // toTyping is left out on purpose: it only touches refs and state setters,
+    // and listing it would restart the five minutes on every render.
+  }, [screen])
 
-  /* ── idle ─────────────────────────────────────────────────────────────── */
-
-  if (screen === 'idle') {
-    return (
-      <div className="cg">
-        <div className="cg-idle">
-          <button
-            className="cg-mic"
-            onClick={() => (supported ? startVoice() : setScreen('text'))}
-            aria-label={supported ? 'Start a voice conversation' : 'Start a typed conversation'}
-          >
-            <MicIcon />
-          </button>
-          <h3 className="cg-title">Interview my AI</h3>
-          <p className="cg-sub">
-            {supported
-              ? 'Ask about his experience out loud. It answers from his CV, this site, and his project write-ups — and you can talk over it.'
-              : 'Ask about his experience. It answers from his CV, this site, and his project write-ups.'}
-          </p>
-          <div className="cg-chips">
-            {SUGGESTIONS.map((q) => (
-              <button key={q} className="cg-chip" onClick={() => startWith(q)}>
-                {q}
-              </button>
-            ))}
-          </div>
-          {supported && (
-            <button className="cg-btn" onClick={() => setScreen('text')}>
-              Type instead
-            </button>
-          )}
-        </div>
-        <PrivacyNote voice={supported} />
-      </div>
-    )
-  }
-
-  /* ── typed ────────────────────────────────────────────────────────────── */
-
-  if (screen === 'text') {
-    return (
-      <div className="cg">
-        <div className="cg-bar">
-          <span className="cg-status" data-state="idle">
-            <span className="cg-dot" />
-            Typed
-          </span>
-          <span className="cg-spacer" />
-          {supported && (
-            <button className="cg-btn" onClick={() => startVoice()}>
-              Switch to voice
-            </button>
-          )}
-          <button
-            className="cg-btn cg-btn-end"
-            onClick={() => {
-              setScreen('idle')
-              setMessages([])
-              setError(null)
-            }}
-          >
-            End
-          </button>
-        </div>
-
-        {!supported && (
-          <p className="cg-note">
-            This browser has no speech recognition, so the voice loop is unavailable here. It works
-            in Chrome and Edge.
-          </p>
-        )}
-        {error && (
-          <div className="cg-alert" role="alert">
-            {error}
-          </div>
-        )}
-
-        <TextFallback
-          messages={messages}
-          setMessages={setMessages}
-          autoFocus
-          initialQuestion={pending}
-        />
-        <PrivacyNote voice={false} />
-      </div>
-    )
-  }
-
-  /* ── voice ────────────────────────────────────────────────────────────── */
-
-  const showTimer = remainingMs <= WARN_MS
+  const showTimer = screen === 'voice' && remainingMs <= WARN_MS
   const seconds = Math.max(0, Math.ceil(remainingMs / 1000))
+  const status = screen === 'voice' ? STATUS[state] : screen === 'text' ? 'Typed' : STATUS.idle
 
   return (
-    <div className="cg">
-      <div className="cg-bar">
-        <span className="cg-status" data-state={state}>
-          <span className="cg-dot" />
-          {STATUS[state]}
-        </span>
-        <span className="cg-spacer" />
-        {showTimer && (
-          <span className="cg-timer" role="timer">
-            {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')} left
-          </span>
-        )}
-        <button
-          className="cg-btn"
-          onClick={() => {
-            endVoice()
-            setScreen('text')
-          }}
-        >
-          Type instead
-        </button>
-        <button
-          className="cg-btn cg-btn-end"
-          onClick={() => {
-            endVoice()
-            setScreen('idle')
-            setMessages([])
-          }}
-        >
-          End call
-        </button>
-      </div>
+    <section className="cg" aria-labelledby="cg-title">
+      <header className="cg-top">
+        <h3 className="cg-title" id="cg-title">
+          <MicIcon />
+          Interview my AI
+        </h3>
+        <p className="cg-state" data-state={screen === 'voice' ? state : 'idle'}>
+          <Wave />
+          {status}
+        </p>
+      </header>
 
+      {/* The typed screen shows its own errors, beside the turn that caused them. */}
       {error && (
         <div className="cg-alert" role="alert">
           {error}
         </div>
       )}
 
-      <div className="cg-log" ref={logRef} aria-live="polite">
-        {messages.map((m, i) => (
-          <div key={i} className={`cg-msg cg-msg-${m.role}`}>
-            {m.content}
+      {screen === 'idle' && (
+        <>
+          <div className="cg-log">
+            <p className="cg-intro">
+              {supported
+                ? 'Ask about his experience out loud. It answers from his CV, this site, and his project write-ups, and you can talk over it.'
+                : 'Ask about his experience. It answers from his CV, this site, and his project write-ups.'}
+            </p>
+            {supported && (
+              <button type="button" className="btn cg-start" onClick={() => startVoice()}>
+                <MicIcon />
+                <span>Start talking</span>
+              </button>
+            )}
           </div>
-        ))}
-        {partial && <div className="cg-msg cg-msg-assistant cg-caret">{partial}</div>}
-        {interim && <div className="cg-interim">{interim}</div>}
-        {!messages.length && !partial && !interim && (
-          <p className="cg-note">Go ahead — ask about his experience. You can interrupt at any time.</p>
-        )}
-      </div>
+          <Chips items={suggestions} onPick={startWith} />
+          <AskForm
+            onAsk={(question) => {
+              // Someone who typed wants to read the answer, whatever the browser can do.
+              setPending(question)
+              setScreen('text')
+            }}
+          />
+        </>
+      )}
 
-      <PrivacyNote voice />
-    </div>
+      {screen === 'voice' && (
+        <>
+          <Transcript
+            messages={messages}
+            partial={partial}
+            interim={interim}
+            empty={<p className="cg-intro">Go ahead, ask about his experience. You can interrupt at any time.</p>}
+          />
+          <Chips items={suggestions} onPick={(q) => loopRef.current?.sendText(q)} />
+          <AskForm onAsk={(q) => loopRef.current?.sendText(q)} />
+        </>
+      )}
+
+      {screen === 'text' && (
+        <TextFallback
+          messages={messages}
+          setMessages={setMessages}
+          suggestions={suggestions}
+          autoFocus
+          initialQuestion={pending}
+        />
+      )}
+
+      <footer className="cg-foot">
+        <PrivacyNote voice={supported && screen !== 'text'} missing={!supported && screen === 'text'} />
+        {screen !== 'idle' && (
+          <div className="cg-actions">
+            {showTimer && (
+              <span className="cg-timer" role="timer">
+                {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')} left
+              </span>
+            )}
+            {screen === 'voice' && (
+              <button type="button" className="btn btn--line btn--sm" onClick={toTyping}>
+                Type instead
+              </button>
+            )}
+            {screen === 'text' && supported && (
+              <button type="button" className="btn btn--line btn--sm" onClick={() => startVoice()}>
+                Switch to voice
+              </button>
+            )}
+            <button type="button" className="btn btn--line btn--sm" onClick={end}>
+              {screen === 'voice' ? 'End call' : 'End'}
+            </button>
+          </div>
+        )}
+      </footer>
+    </section>
   )
 }
 
@@ -310,12 +280,13 @@ export default function Concierge() {
  * Google's servers. A visitor pressing a microphone button on a personal site
  * deserves to be told that before they speak, not in a policy page.
  */
-function PrivacyNote({ voice }: { voice: boolean }) {
+function PrivacyNote({ voice, missing }: { voice: boolean; missing: boolean }) {
   return (
     <p className="cg-note">
-      {voice
-        ? 'Speech recognition runs through your browser’s provider — in Chrome and Edge that means audio is sent to Google. Speech output is generated on your device. '
-        : ''}
+      {missing &&
+        'This browser has no speech recognition, so the voice loop is unavailable here. It works in Chrome and Edge. '}
+      {voice &&
+        'Speech recognition runs through your browser’s provider: in Chrome and Edge that means audio is sent to Google. Speech output is generated on your device. '}
       Questions go to a server function that answers from a fixed dossier. No conversation is
       stored, here or anywhere else.
     </p>

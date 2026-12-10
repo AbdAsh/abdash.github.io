@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { askConcierge, ConciergeError, type Turn } from './ask'
+import { AskForm, Chips, Transcript } from './parts'
 
 /**
  * The typed concierge.
@@ -12,22 +13,32 @@ import { askConcierge, ConciergeError, type Turn } from './ask'
 export default function TextFallback({
   messages,
   setMessages,
+  suggestions,
   autoFocus = false,
   initialQuestion,
 }: {
   messages: Turn[]
   setMessages: (update: (prev: Turn[]) => Turn[]) => void
+  suggestions: readonly string[]
   autoFocus?: boolean
   initialQuestion?: string
 }) {
-  const [draft, setDraft] = useState('')
   const [partial, setPartial] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const logRef = useRef<HTMLDivElement>(null)
   const historyRef = useRef<Turn[]>(messages)
   historyRef.current = messages
+
+  // "End" unmounts this panel while an answer may still be streaming. Without
+  // this guard the answer landed in the conversation that had just been cleared.
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
 
   const ask = useCallback(
     async (question: string) => {
@@ -38,26 +49,30 @@ export default function TextFallback({
       let answer = ''
       try {
         for await (const token of askConcierge(question, historyRef.current)) {
+          if (!alive.current) return
           answer += token
           setPartial(answer)
         }
-        if (answer.trim()) {
+        if (answer.trim() && alive.current) {
           setMessages((prev) => [...prev, { role: 'assistant', content: answer.trim() }])
         }
       } catch (e) {
+        if (!alive.current) return
         setError(
           e instanceof ConciergeError ? e.friendly : 'Something went wrong. Try again in a moment.',
         )
       } finally {
-        setPartial('')
-        setBusy(false)
+        if (alive.current) {
+          setPartial('')
+          setBusy(false)
+        }
       }
     },
     [setMessages],
   )
 
-  // Fire a question the visitor chose before this panel existed (a suggestion
-  // chip on the idle card), exactly once.
+  // Fire a question the visitor chose before this panel existed (a prepared
+  // question or a typed one on the idle card), exactly once.
   const fired = useRef(false)
   useEffect(() => {
     if (initialQuestion && !fired.current) {
@@ -66,52 +81,25 @@ export default function TextFallback({
     }
   }, [initialQuestion, ask])
 
-  useEffect(() => {
-    logRef.current?.scrollTo({ top: logRef.current.scrollHeight })
-  }, [messages, partial])
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    const question = draft.trim()
-    if (!question || busy) return
-    setDraft('')
-    void ask(question)
-  }
-
   return (
     <>
-      {(messages.length > 0 || partial) && (
-        <div className="cg-log" ref={logRef} aria-live="polite">
-          {messages.map((m, i) => (
-            <div key={i} className={`cg-msg cg-msg-${m.role}`}>
-              {m.content}
-            </div>
-          ))}
-          {partial && <div className="cg-msg cg-msg-assistant cg-caret">{partial}</div>}
-        </div>
-      )}
-
       {error && (
         <div className="cg-alert" role="alert">
           {error}
         </div>
       )}
 
-      <form className="cg-form" onSubmit={submit}>
-        <input
-          className="cg-input"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder="Ask about his experience…"
-          aria-label="Ask about his experience"
-          maxLength={500}
-          autoFocus={autoFocus}
-          disabled={busy}
-        />
-        <button className="cg-send" type="submit" disabled={busy || !draft.trim()}>
-          {busy ? '…' : 'Ask'}
-        </button>
-      </form>
+      <Transcript
+        messages={messages}
+        partial={partial}
+        empty={
+          <p className="cg-intro">
+            Ask about his experience. It answers from his CV, this site, and his project write-ups.
+          </p>
+        }
+      />
+      <Chips items={suggestions} onPick={(q) => void ask(q)} disabled={busy} />
+      <AskForm onAsk={(q) => void ask(q)} busy={busy} autoFocus={autoFocus} />
     </>
   )
 }
