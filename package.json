@@ -8,6 +8,9 @@
     "preview": "astro preview",
     "astro": "astro",
     "test": "vitest run",
+    "check:figures": "node scripts/check-figures.mjs",
+    "check:site": "node scripts/check-site.mjs",
+    "check": "npm run build && npm run check:figures && npm run check:site",
     "dossier": "node --experimental-strip-types scripts/build-dossier.ts"
   },
   "dependencies": {

@@ -1,0 +1,443 @@
+/**
+ * Drives the built site in a real browser and checks that it behaves.
+ *
+ *   npm run build && npm run check:site
+ *
+ * These are the promises the page makes that no unit test can see: it loads
+ * clean in both languages, the language switch mirrors it in place and keeps
+ * the reader's position, the theme and motion choices survive a reload, old
+ * ?tab= links land on their chapter, the page reads with scripts off, and the
+ * voice agent's typed path works (against a stubbed network: the real function
+ * only answers requests from https://abdash.net).
+ *
+ * It needs a Chrome on the machine (see scripts/lib/serve.mjs).
+ */
+import { launch, serve } from './lib/serve.mjs'
+
+const { origin, close } = await serve()
+const browser = await launch()
+
+const DESKTOP = { viewport: { width: 1280, height: 900 } }
+const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message)
+}
+
+/** A page that records everything that goes wrong while it is open. */
+async function open(path, options = {}) {
+  const context = await browser.newContext({ ...DESKTOP, ...options })
+  const page = await context.newPage()
+  const problems = []
+  page.on('pageerror', (e) => problems.push(`script error: ${String(e).slice(0, 160)}`))
+  page.on('console', (m) => m.type() === 'error' && problems.push(`console: ${m.text().slice(0, 160)}`))
+  page.on('requestfailed', (r) => problems.push(`failed request: ${r.url()}`))
+  page.on('response', (r) => r.status() >= 400 && problems.push(`${r.status()}: ${r.url()}`))
+  await page.goto(origin + path, { waitUntil: 'load' })
+  await page.evaluate(() => document.fonts.ready)
+  await page.waitForTimeout(400)
+  return { context, page, problems }
+}
+
+/** Click where the element is, without Playwright first scrolling the page to it. */
+async function press(page, selector) {
+  const box = await page.locator(selector).first().boundingBox()
+  assert(box, `nothing to press at ${selector}`)
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+}
+
+const top = (page, selector) => page.evaluate((s) => document.querySelector(s).getBoundingClientRect().top, selector)
+
+const checks = {
+  async 'both languages load clean, at desktop and phone width'() {
+    for (const [path, lang, dir] of [
+      ['/', 'en', 'ltr'],
+      ['/ar/', 'ar', 'rtl'],
+    ]) {
+      for (const device of [DESKTOP, PHONE]) {
+        const { context, page, problems } = await open(path, device)
+        const where = `${path} at ${device.viewport.width}px`
+        const state = await page.evaluate(() => ({
+          lang: document.documentElement.lang,
+          dir: document.documentElement.dir,
+          overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          h1: document.querySelectorAll('h1').length,
+          landmarks: ['header', 'main', 'footer'].filter((t) => document.querySelector(t)).length,
+          unnamed: [...document.querySelectorAll('a, button')].filter(
+            (e) =>
+              e.offsetWidth && !(e.textContent.trim() || e.getAttribute('aria-label') || e.querySelector('img[alt]')),
+          ).length,
+        }))
+        assert(problems.length === 0, `${where}: ${problems.join('; ')}`)
+        assert(state.lang === lang && state.dir === dir, `${where}: <html> is ${state.lang} ${state.dir}`)
+        assert(state.overflow <= 0, `${where}: the page scrolls sideways by ${state.overflow}px`)
+        assert(state.h1 === 1, `${where}: ${state.h1} h1 elements`)
+        assert(state.landmarks === 3, `${where}: a header, main or footer is missing`)
+        assert(state.unnamed === 0, `${where}: ${state.unnamed} links or buttons have no name`)
+        await context.close()
+      }
+    }
+  },
+
+  async 'each language is in the HTML the server sends'() {
+    const en = await (await fetch(origin + '/')).text()
+    const ar = await (await fetch(origin + '/ar/')).text()
+    assert(/<html lang="en" dir="ltr"/.test(en), '/ is not served as English, left to right')
+    assert(/<html lang="ar" dir="rtl"/.test(ar), '/ar/ is not served as Arabic, right to left')
+    assert(en.includes('hreflang="ar"') && ar.includes('hreflang="en"'), 'a page does not name its other language')
+    assert(/<h1[^>]*>[^<]*[\u0600-\u06FF]/.test(ar), 'the Arabic page does not have its name in Arabic in the HTML')
+    const sitemap = await (await fetch(origin + '/sitemap.xml')).text()
+    assert(sitemap.includes('/ar/</loc>'), 'the sitemap does not list the Arabic page')
+  },
+
+  async 'all 19 figures are drawn, numbered as the server numbered them'() {
+    const html = await (await fetch(origin + '/')).text()
+    const printed = {}
+    for (const m of html.matchAll(
+      /<figure[^>]*data-fig="([a-z-]+)"[^>]*>.*?class="xf-num">Fig\. <bdi dir="ltr">(\d+)<\/bdi>/gs,
+    )) {
+      printed[m[1]] = Number(m[2])
+    }
+    const { context, page } = await open('/', { reducedMotion: 'reduce' })
+    // The page draws each figure as it nears the viewport; ask for all of them.
+    await page.evaluate(() => window.XF.all())
+    const drawn = await page.evaluate(() =>
+      window.XF.instances.map((I) => ({
+        id: I.id,
+        no: I.no,
+        visible: !!I.stage.offsetWidth,
+        wires: I.wires.length,
+        routed: I.wires.filter((w) => w.ln.getAttribute('d')).length,
+      })),
+    )
+    const ids = new Set(drawn.map((d) => d.id))
+    assert(drawn.length === 23, `${drawn.length} figures mounted, expected 23 (19 and four stills)`)
+    assert(ids.size === 19, `${ids.size} distinct figures, expected 19`)
+    for (const d of drawn) {
+      assert(printed[d.id] === d.no, `${d.id} is Fig. ${printed[d.id]} in the HTML and Fig. ${d.no} in the browser`)
+      if (d.visible) assert(d.routed > 0, `${d.id} has no wires drawn`)
+    }
+    await context.close()
+  },
+
+  async 'no figure changes height when the script starts'() {
+    // The server renders each figure's frame so that links to a chapter land
+    // where they point. Block the page script and the frames must already be
+    // the size they will have once it has run.
+    const context = await browser.newContext(DESKTOP)
+    const page = await context.newPage()
+    await page.route('**/_astro/*.js', (route) => route.abort())
+    await page.goto(origin + '/', { waitUntil: 'load' })
+    await page.evaluate(() => document.fonts.ready)
+    const heights = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll('figure.xf')].map((f) => [f.dataset.fig, f.getBoundingClientRect().height]),
+      )
+    const before = await heights()
+    await context.close()
+
+    const live = await open('/')
+    await live.page.evaluate(() => window.XF.all())
+    const after = await live.page.evaluate(() =>
+      [...document.querySelectorAll('figure.xf')].map((f) => [f.dataset.fig, f.getBoundingClientRect().height]),
+    )
+    assert(before.length === after.length, 'the number of figures changed')
+    before.forEach(([id, h], i) => {
+      assert(
+        Math.abs(h - after[i][1]) < 1,
+        `${id}: ${Math.round(h)}px before the script, ${Math.round(after[i][1])}px after`,
+      )
+    })
+    await live.context.close()
+  },
+
+  async 'the language switch mirrors the page in place and keeps the reading position'() {
+    const { context, page, problems } = await open('/', { reducedMotion: 'reduce' })
+    await page.evaluate(() =>
+      document.querySelector('#x-cyb-senior').scrollIntoView({ block: 'center', behavior: 'instant' }),
+    )
+    await page.waitForTimeout(300)
+    // The page keeps the block under the reader's eyes (42% down the screen) where it is.
+    // Mark that same block here, so this measures the promise the page actually makes.
+    await page.evaluate(() => {
+      const KEEP = 'figure.xf, ol.xf-steps, .xf-steptext, .step, .xp, .feat, .lab, .pj, .sk__row, .agent, .prose, .head'
+      const y = Math.round(innerHeight * 0.42)
+      for (const x of [0.5, 0.27, 0.73]) {
+        const hit = document.elementFromPoint(Math.round(innerWidth * x), y)?.closest(KEEP)
+        if (hit) return hit.setAttribute('data-being-read', '')
+      }
+    })
+    const anchor = '[data-being-read]'
+    const before = await top(page, anchor)
+
+    await press(page, '.lang a[data-lang="ar"]')
+    await page.waitForTimeout(500)
+    const ar = await page.evaluate(() => ({
+      lang: document.documentElement.lang,
+      dir: document.documentElement.dir,
+      path: location.pathname,
+      title: document.title,
+      caption: document.querySelector('#x-cyb-senior .xf-capt').textContent,
+      current: document.querySelector('.lang a[aria-current]').dataset.lang,
+      announced: document.querySelector('#live').textContent,
+    }))
+    assert(ar.lang === 'ar' && ar.dir === 'rtl', `after the switch <html> is ${ar.lang} ${ar.dir}`)
+    assert(ar.path === '/ar/', `after the switch the address is ${ar.path}`)
+    assert(/[\u0600-\u06FF]/.test(ar.title), 'the title did not change language')
+    assert(/[\u0600-\u06FF]/.test(ar.caption), 'the figures did not change language')
+    // A figure far down the page has not been drawn yet. Its frame and its written steps change all the same.
+    const far = await page.evaluate(() => ({
+      drawn: document.querySelectorAll('#p-restaurant .xf-n').length,
+      caption: document.querySelector('#p-restaurant .xf-capt').textContent,
+      steps: document.querySelector('#p-restaurant ol.xf-steps').textContent,
+    }))
+    assert(far.drawn === 0, 'the far figure was expected to be undrawn at this point')
+    assert(
+      /[\u0600-\u06FF]/.test(far.caption) && /[\u0600-\u06FF]/.test(far.steps),
+      'a figure not drawn yet kept the old language',
+    )
+    assert(ar.current === 'ar', 'the switch does not mark Arabic as current')
+    assert(ar.announced.length > 0, 'the change was not announced')
+    const moved = Math.abs((await top(page, anchor)) - before)
+    assert(moved < 2, `the block being read moved ${Math.round(moved)}px`)
+
+    await press(page, '.lang a[data-lang="en"]')
+    await page.waitForTimeout(500)
+    assert((await page.evaluate(() => location.pathname)) === '/', 'switching back did not restore the address')
+    assert(problems.length === 0, problems.join('; '))
+    await context.close()
+  },
+
+  async 'the theme and motion choices survive a reload'() {
+    const { context, page } = await open('/')
+    assert(
+      (await page.evaluate(() => document.documentElement.dataset.theme)) === 'light',
+      'the page does not start light',
+    )
+    await press(page, '#theme')
+    // The theme changes inside a short cross-fade, and a page does not take clicks during one.
+    await page.waitForTimeout(600)
+    await press(page, '#motion')
+    await page.waitForTimeout(200)
+    await page.reload({ waitUntil: 'load' })
+    const state = await page.evaluate(() => ({
+      theme: document.documentElement.dataset.theme,
+      motion: document.documentElement.dataset.motion,
+      pressed: document.querySelector('#theme').getAttribute('aria-pressed'),
+      checked: document.querySelector('#motion').getAttribute('aria-checked'),
+    }))
+    assert(state.theme === 'dark' && state.pressed === 'true', 'the dark theme was not remembered')
+    assert(state.motion === 'reduced' && state.checked === 'false', 'motion off was not remembered')
+    await context.close()
+  },
+
+  async 'the dark theme is never taken from the system'() {
+    const { context, page } = await open('/', { colorScheme: 'dark' })
+    assert(
+      (await page.evaluate(() => document.documentElement.dataset.theme)) === 'light',
+      'a dark system produced a dark page',
+    )
+    await context.close()
+  },
+
+  async 'old ?tab= links land on their chapter'() {
+    for (const [from, to, chapter] of [
+      ['/?tab=ai', '/#labs', '#labs'],
+      ['/?tab=experience', '/#experience', '#experience'],
+      ['/?tab=projects&ref=x', '/?ref=x#projects', '#projects'],
+      ['/?tab=about', '/', null],
+      ['/?tab=nonsense', '/', null],
+      ['/ar/?tab=ai', '/ar/#labs', '#labs'],
+    ]) {
+      const { context, page, problems } = await open(from)
+      const url = await page.evaluate(() => location.pathname + location.search + location.hash)
+      assert(url === to, `${from} became ${url}, expected ${to}`)
+      if (chapter) {
+        const bar = await page.evaluate(() => document.querySelector('#bar').offsetHeight)
+        const y = await top(page, chapter)
+        assert(Math.abs(y - bar) < 6, `${from}: ${chapter} is at ${Math.round(y)}px, the header ends at ${bar}px`)
+      } else {
+        assert((await page.evaluate(() => scrollY)) === 0, `${from} did not stay at the top`)
+      }
+      assert(problems.length === 0, `${from}: ${problems.join('; ')}`)
+      await context.close()
+    }
+  },
+
+  async 'the page reads with scripts off'() {
+    for (const path of ['/', '/ar/']) {
+      const context = await browser.newContext({ ...DESKTOP, javaScriptEnabled: false })
+      const page = await context.newPage()
+      await page.goto(origin + path, { waitUntil: 'load' })
+      const state = await page.evaluate(() => {
+        const shown = (e) => !!e && e.getClientRects().length > 0 && getComputedStyle(e).opacity !== '0'
+        return {
+          h1: shown(document.querySelector('h1')),
+          lists: [...document.querySelectorAll('ol.xf-steps')].filter((ol) => shown(ol) && ol.children.length >= 2)
+            .length,
+          scene: [...document.querySelectorAll('.xf-steptext')].filter((d) => shown(d) && d.textContent.trim()).length,
+          frames: [...document.querySelectorAll('.xf-frame')].filter(shown).length,
+          hidden: [...document.querySelectorAll('[data-r]')].filter((e) => !shown(e)).length,
+          mail: shown(document.querySelector('.mail a[href^="mailto:"]')),
+          dead: ['#chap', '#theme', '#motion'].filter((s) => shown(document.querySelector(s))),
+          switchTo: document.querySelector('.lang a:not([aria-current])').getAttribute('href'),
+        }
+      })
+      assert(state.h1, `${path}: the name is not visible`)
+      assert(state.lists === 18, `${path}: ${state.lists} of 18 step lists are readable`)
+      assert(state.scene === 4, `${path}: ${state.scene} of the 4 steps of "How I work" are readable`)
+      assert(state.frames === 0, `${path}: ${state.frames} empty figure frames are showing`)
+      assert(state.hidden === 0, `${path}: ${state.hidden} blocks are waiting for a script to reveal them`)
+      assert(state.mail, `${path}: the email link is not visible`)
+      assert(state.dead.length === 0, `${path}: controls that need scripts are showing: ${state.dead.join(', ')}`)
+      assert(state.switchTo === (path === '/' ? '/ar/' : '/'), `${path}: the language link goes to ${state.switchTo}`)
+      await context.close()
+    }
+  },
+
+  async 'a figure plays on arrival, steps by its buttons, and follows the scroll when pinned'() {
+    const { context, page, problems } = await open('/')
+    const figure = '#p-evoting figure.xf'
+    const step = (selector) => page.evaluate((s) => Number(document.querySelector(s).dataset.step), selector)
+    const total = await page.evaluate(
+      (s) => window.XF.instances.find((I) => I.root === document.querySelector(s)).total,
+      figure,
+    )
+    const waiting = await page.evaluate((s) => {
+      const f = document.querySelector(s)
+      return { boxes: f.querySelectorAll('.xf-n').length, height: f.getBoundingClientRect().height }
+    }, figure)
+    assert(waiting.boxes === 0, 'a figure far below the fold was drawn before it was needed')
+    assert(waiting.height > 200, 'a figure that is not drawn yet does not hold its place')
+    await page.evaluate(
+      (s) => document.querySelector(s).scrollIntoView({ block: 'center', behavior: 'instant' }),
+      figure,
+    )
+    await page.waitForTimeout(5200)
+    assert((await step(figure)) === total, 'the figure did not play to its last step on arrival')
+
+    await page.locator(`${figure} .xf-prev`).click()
+    assert((await step(figure)) === total - 1, 'the previous button did not step back')
+    await page.locator('#p-evoting ol.xf-steps li').first().click()
+    assert((await step(figure)) === 1, 'clicking a written step did not show it')
+    await page.locator(`${figure} .xf-replay`).click()
+    await page.waitForTimeout(4800)
+    assert((await step(figure)) === total, 'replay did not play to the end')
+
+    const pinned = '.scene__fig figure.xf'
+    const seen = []
+    for (const n of [1, 2, 3, 4]) {
+      await page.evaluate(
+        (k) =>
+          document.querySelector(`[data-xf-step="how:${k}"]`).scrollIntoView({ block: 'center', behavior: 'instant' }),
+        n,
+      )
+      await page.waitForTimeout(500)
+      seen.push(await step(pinned))
+    }
+    assert(seen.join() === '1,2,3,4', `the pinned figure showed steps ${seen.join()} for steps 1,2,3,4`)
+    assert(problems.length === 0, problems.join('; '))
+    await context.close()
+  },
+
+  async 'the chapter menu opens, closes and moves on a phone'() {
+    const { context, page } = await open('/', PHONE)
+    await page.locator('#chap').tap()
+    assert(await page.locator('.nav a[href="#labs"]').isVisible(), 'the menu did not open')
+    await page.keyboard.press('Escape')
+    assert(!(await page.locator('.nav a[href="#labs"]').isVisible()), 'Escape did not close the menu')
+    await page.locator('#chap').tap()
+    await page.locator('.nav a[href="#labs"]').tap()
+    await page.waitForTimeout(1600)
+    assert(!(await page.locator('.nav a[href="#labs"]').isVisible()), 'choosing a chapter did not close the menu')
+    assert(
+      Math.abs((await top(page, '#labs')) - (await page.evaluate(() => document.querySelector('#bar').offsetHeight))) <
+        8,
+      'the page did not move to Labs',
+    )
+    assert((await page.locator('#here-n').innerText()) === '04/08', 'the bar does not show chapter 04')
+    await context.close()
+  },
+
+  async 'the copy button copies the address'() {
+    const { context, page } = await open('/', { permissions: ['clipboard-read', 'clipboard-write'] })
+    await page.evaluate(() => document.querySelector('#copy').scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await page.locator('#copy').click()
+    await page.waitForTimeout(300)
+    const copied = await page.evaluate(() => navigator.clipboard.readText())
+    assert(/^[^@\s]+@[^@\s]+$/.test(copied), `the clipboard holds "${copied}"`)
+    assert((await page.locator('#live').innerText()).length > 0, 'copying was not announced')
+    await context.close()
+  },
+
+  async 'the voice agent answers a typed question, and says so when it is rate limited'() {
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type' }
+    const answer = 'He is a Senior AI Fullstack Engineer at Apex Health.'
+    for (const status of [200, 429]) {
+      const context = await browser.newContext(DESKTOP)
+      const page = await context.newPage()
+      const sent = []
+      await page.route('**/concierge-turn', (route) => {
+        if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
+        sent.push(JSON.parse(route.request().postData()))
+        if (status !== 200) return route.fulfill({ status, headers: cors, body: '' })
+        const frames = answer
+          .match(/\S+\s*/g)
+          .map((token) => `data: ${JSON.stringify(token)}\n\n`)
+          .join('')
+        return route.fulfill({
+          status: 200,
+          headers: { ...cors, 'content-type': 'text/event-stream' },
+          body: frames + 'data: [DONE]\n\n',
+        })
+      })
+      await page.goto(origin + '/#interview', { waitUntil: 'load' })
+      await page.evaluate(() =>
+        document.querySelector('.agent').scrollIntoView({ block: 'center', behavior: 'instant' }),
+      )
+      // The agent is the one island on the page; it hydrates when it comes into view.
+      await page.waitForFunction(() => document.querySelector('astro-island:not([ssr])') !== null)
+      await page.locator('.cg-input').fill('What does he do?')
+      await page.locator('.cg-form button').click()
+      if (status === 200) {
+        await page.waitForFunction(
+          (text) => document.querySelector('.cg-msg-assistant')?.textContent.includes(text),
+          answer,
+        )
+        assert(
+          sent[0].question === 'What does he do?' && Array.isArray(sent[0].history),
+          'the request is not { question, history }',
+        )
+        await page.locator('.cg-actions button', { hasText: 'End' }).click()
+        assert((await page.locator('.cg-msg').count()) === 0, 'End did not clear the conversation')
+      } else {
+        await page.waitForSelector('.cg-alert')
+        assert(
+          /email him directly/i.test(await page.locator('.cg-alert').innerText()),
+          'the rate limit message is missing',
+        )
+      }
+      await context.close()
+    }
+  },
+}
+
+let failed = 0
+for (const [name, run] of Object.entries(checks)) {
+  try {
+    await run()
+    console.log(`✓ ${name}`)
+  } catch (e) {
+    failed++
+    console.log(`✗ ${name}\n    ${e.message.split('\n')[0]}`)
+  }
+}
+
+await browser.close()
+await close()
+
+if (failed) {
+  console.error(`\n${failed} of ${Object.keys(checks).length} checks failed.`)
+  process.exit(1)
+}
+console.log(`\nAll ${Object.keys(checks).length} checks passed.`)
