@@ -12,16 +12,22 @@
  *     a real person shows up in a diff and gets reviewed, instead of appearing
  *     silently in production.
  *
- * Every extractor below fails loudly. A regex that stops matching because a
- * component was reformatted must break the build, never emit an empty section:
- * a dossier with a missing Experience block would not look broken, it would
- * look like someone with no job history.
+ * The facts come from src/data/site.ts, the same module the page renders, and
+ * the project descriptions from the lab specs. Nothing is scraped from markup.
+ *
+ * What can still go wrong fails loudly. A spec that lost its heading or its
+ * one-liner, a job with no start date, a timeline with no current role: each
+ * throws rather than emitting a section that looks complete and is not. A
+ * dossier with a missing Experience block would not look broken, it would look
+ * like someone with no job history.
  */
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { runInNewContext } from 'node:vm'
+// The `.ts` extension is required: Node's type stripping does not resolve without it.
+import { identity, about, highlights, stats, jobs, projects, skills } from '../src/data/site.ts'
+import type { Job } from '../src/data/site.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const OUT = join(ROOT, 'src/data/dossier.md')
@@ -40,14 +46,11 @@ const EDGE_DEFAULT = join(
 )
 
 const SOURCES = {
-  index: 'src/pages/index.astro',
-  experience: 'src/components/islands/ExperienceTimeline.tsx',
-  projects: 'src/components/islands/ProjectsShowcase.svelte',
-  skills: 'src/components/islands/SkillsGrid.vue',
+  site: 'src/data/site.ts',
   specs: 'docs/superpowers/specs',
 } as const
 
-/** The seven AI-tab projects, in lineup order, with their spec slugs. */
+/** The seven AI projects, in lineup order, with their spec slugs. */
 const AI_PROJECTS = [
   'recto',
   'concierge',
@@ -63,9 +66,8 @@ const AI_PROJECTS = [
 class ExtractionError extends Error {
   constructor(what: string, file: string) {
     super(
-      `build-dossier: could not extract ${what} from ${file}.\n` +
-        `The component changed shape. Fix the extractor in scripts/build-dossier.ts — ` +
-        `do not hand-edit src/data/dossier.md, it is overwritten on every run.`,
+      `build-dossier: could not find ${what} in ${file}.\n` +
+        `Fix the source, not src/data/dossier.md: that file is overwritten on every run.`,
     )
     this.name = 'ExtractionError'
   }
@@ -80,189 +82,17 @@ function read(rel: string): string {
   return readFileSync(join(ROOT, rel), 'utf8')
 }
 
-/* ── html/text helpers ──────────────────────────────────────────────────── */
-
-const ENTITIES: Record<string, string> = {
-  '&nbsp;': ' ',
-  '&amp;': '&',
-  '&lt;': '<',
-  '&gt;': '>',
-  '&quot;': '"',
-  '&#39;': "'",
-}
-
-function text(html: string): string {
-  return html
-    .replace(/<[^>]*>/g, '')
-    .replace(/&[a-z#0-9]+;/gi, (m) => ENTITIES[m] ?? m)
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
-/** The markup of one tab panel in index.astro, bounded by the next panel. */
-function panel(source: string, id: string): string {
-  const start = source.indexOf(`id="panel-${id}"`)
-  if (start === -1) throw new ExtractionError(`the "${id}" panel`, SOURCES.index)
-  const next = source.indexOf('id="panel-', start + 1)
-  return source.slice(start, next === -1 ? undefined : next)
-}
-
-/* ── literal extraction ─────────────────────────────────────────────────── */
-
-/**
- * Finds the `]` closing the `[` at `open`, ignoring brackets inside string
- * literals. The skills array embeds inline SVG full of brackets and quotes, so
- * naive counting is not enough.
- */
-function matchBracket(source: string, open: number, file: string): number {
-  let depth = 0
-  let quote: string | null = null
-
-  for (let i = open; i < source.length; i++) {
-    const ch = source[i]
-    if (quote !== null) {
-      if (ch === '\\') i++
-      else if (ch === quote) quote = null
-      continue
-    }
-    if (ch === '"' || ch === "'" || ch === '`') quote = ch
-    else if (ch === '[') depth++
-    else if (ch === ']' && --depth === 0) return i
-  }
-  throw new ExtractionError('a balanced array literal', file)
-}
-
-/**
- * Pulls a declared array of plain data out of a source file and evaluates it.
- *
- * These arrays are literal data in our own repo — no imports, no calls — so
- * evaluating them in an empty context is exact where a regex would be a
- * guess, and it handles the embedded SVG and apostrophes correctly.
- */
-function arrayLiteral<T>(file: string, declaration: string): T[] {
-  const source = read(file)
-  const at = source.indexOf(declaration)
-  if (at === -1) throw new ExtractionError(`\`${declaration}\``, file)
-
-  const open = source.indexOf('[', at + declaration.length - 1)
-  if (open === -1) throw new ExtractionError(`the array after \`${declaration}\``, file)
-
-  const literal = source.slice(open, matchBracket(source, open, file) + 1)
-  const value = runInNewContext(`(${literal})`, Object.create(null)) as T[]
-
-  if (!Array.isArray(value) || value.length === 0) {
-    throw new ExtractionError(`a non-empty array for \`${declaration}\``, file)
-  }
-  return value
-}
-
-/* ── the extracted shapes ───────────────────────────────────────────────── */
-
-interface Job {
-  role: string
-  company: string
-  location: string
-  period: string
-  highlights: string[]
-  promoted?: boolean
-}
-
-interface Project {
-  title: string
-  description: string
-  tech: string[]
-  category: string
-}
-
-interface Skill {
-  name: string
-  category: string
-}
-
-/* ── identity ───────────────────────────────────────────────────────────── */
-
-function identity(index: string) {
-  const name = text(
-    must(index.match(/<h1 class="profile-name">([\s\S]*?)<\/h1>/)?.[1], 'the name', SOURCES.index),
-  )
-  const title = text(
-    must(
-      index.match(/<p class="profile-title">([\s\S]*?)<\/p>/)?.[1],
-      'the job title',
-      SOURCES.index,
-    ),
-  )
-  const email = must(index.match(/mailto:([^"]+)/)?.[1], 'the email address', SOURCES.index)
-  const github = must(
-    index.match(/github\.com\/([A-Za-z0-9_-]+)/)?.[1],
-    'the GitHub handle',
-    SOURCES.index,
-  )
-  const linkedin = must(
-    index.match(/linkedin\.com\/in\/([A-Za-z0-9_-]+)/)?.[1],
-    'the LinkedIn handle',
-    SOURCES.index,
-  )
-  const availability = text(
-    must(
-      index.match(/<div class="available-badge">([\s\S]*?)<\/div>/)?.[1],
-      'the availability badge',
-      SOURCES.index,
-    ),
-  )
-  return { name, title, email, github, linkedin, availability }
-}
-
-function aboutParagraphs(index: string): string[] {
-  const about = panel(index, 'about')
-  const block = must(
-    about.match(/<div class="about-text">([\s\S]*?)<\/div>/)?.[1],
-    'the About copy',
-    SOURCES.index,
-  )
-  const paragraphs = [...block.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/g)].map((m) => text(m[1]))
-  if (paragraphs.length === 0) throw new ExtractionError('About paragraphs', SOURCES.index)
-  return paragraphs
-}
-
-function highlights(index: string): Array<{ label: string; value: string }> {
-  // Split into individual cards first. Running the label/value pattern over the
-  // whole panel lets it backtrack past the `<strong>` tags inside the About
-  // prose and swallow a whole paragraph as a "label".
-  const cards = panel(index, 'about').split('<div class="highlight-card').slice(1)
-  if (cards.length === 0) throw new ExtractionError('the About highlight cards', SOURCES.index)
-
-  return cards.map((card) => {
-    const m = must(
-      card.match(/<strong>([\s\S]*?)<\/strong>\s*<span[^>]*>([\s\S]*?)<\/span/),
-      'a highlight card label and value',
-      SOURCES.index,
-    )
-    return { label: text(m[1]), value: text(m[2]) }
-  })
-}
-
-function headlineStats(index: string): Array<{ value: string; label: string }> {
-  const found = [
-    ...index.matchAll(
-      /<span class="stat-value">([\s\S]*?)<\/span>\s*<span class="stat-label"[^>]*>([\s\S]*?)<\/span/g,
-    ),
-  ]
-  if (found.length === 0) throw new ExtractionError('the headline stats', SOURCES.index)
-  return found.map((m) => ({ value: text(m[1]), label: text(m[2]) }))
-}
-
 /* ── derived facts ──────────────────────────────────────────────────────── */
 
 /**
  * Career start, taken from the earliest job on the timeline.
  *
- * Derived rather than copied, because the site's "4+ years" badge is a hand
+ * Derived rather than copied, because the site's years figure is a hand
  * written string that ages badly, while the timeline's dates do not.
  */
 function careerStart(jobs: Job[]): { month: number; year: number } {
   const starts = jobs.map((j) => {
-    const m = must(j.period.match(/^(\d{2})\/(\d{4})/), `a start date in "${j.period}"`, SOURCES.experience)
+    const m = must(j.period.match(/^(\d{2})\/(\d{4})/), `a start date in "${j.period}"`, SOURCES.site)
     return { month: Number(m[1]), year: Number(m[2]) }
   })
   starts.sort((a, b) => a.year - b.year || a.month - b.month)
@@ -297,16 +127,11 @@ function spec(slug: string): { name: string; subtitle: string; oneLiner: string;
 /* ── document ───────────────────────────────────────────────────────────── */
 
 function build(): string {
-  const index = read(SOURCES.index)
   const now = new Date()
 
-  const who = identity(index)
-  const about = aboutParagraphs(index)
-  const cards = highlights(index)
-  const stats = headlineStats(index)
-  const jobs = arrayLiteral<Job>(SOURCES.experience, 'const jobs: Job[] =')
-  const projects = arrayLiteral<Project>(SOURCES.projects, 'const projects: Project[] =')
-  const skills = arrayLiteral<Skill>(SOURCES.skills, 'const skills: Skill[] =')
+  const who = identity
+  const cards = highlights
+  if (jobs.length === 0) throw new ExtractionError('any jobs', SOURCES.site)
 
   const start = careerStart(jobs)
   const years = yearsSince(start, now)
@@ -314,7 +139,7 @@ function build(): string {
   const current = must(
     jobs.find((j) => /present/i.test(j.period)),
     'a current role (no entry has an open-ended period)',
-    SOURCES.experience,
+    SOURCES.site,
   )
   const companies = [...new Set(jobs.map((j) => j.company))]
 
@@ -327,14 +152,7 @@ function build(): string {
     byCategory.get(s.category)!.push(s.name)
   }
 
-  const sourceList = [
-    SOURCES.index,
-    SOURCES.experience,
-    SOURCES.projects,
-    SOURCES.skills,
-    ...specs.map((s) => s.file),
-    platform.file,
-  ]
+  const sourceList = [SOURCES.site, ...specs.map((s) => s.file), platform.file]
 
   const out: string[] = []
   const w = (line = '') => out.push(line)
@@ -425,8 +243,8 @@ function build(): string {
   }
   w()
 
-  /* ai tab */
-  w('## The AI tab projects')
+  /* ai projects */
+  w('## The AI projects')
   w()
   // Written while none of these existed yet. Six are now deployed and publicly
   // reachable, so the old wording had the agent denying the existence of work a
