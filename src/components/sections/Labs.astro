@@ -1,0 +1,40 @@
+---
+/** 04 Labs: the six applications on labs.abdash.net, each with a way in, a figure and its steps. */
+import Figure from '../Figure.astro'
+import Icon from '../Icon.astro'
+import Kicker from '../Kicker.astro'
+import Steps from '../Steps.astro'
+import T from '../T.astro'
+import { labs } from '../../data/site'
+import { LAB_ICON } from '../../lib/icons'
+---
+
+<section class="sec sec--band" id="labs" data-n="04" aria-labelledby="h-labs">
+  <div class="wrap">
+    <div class="head head--split" data-r>
+      <div>
+        <Kicker chapter="labs" k="k.labs" />
+        <T as="h2" id="h-labs" k="labs.h" />
+      </div>
+      <T as="p" k="labs.p" />
+    </div>
+    <div class="cards">
+      {
+        labs.map((l, i) => (
+          <article class="lab" id={`l-${l.id}`} data-r style={i % 2 ? '--i:1' : undefined}>
+            <header>
+              <span class="labmark" style={`--lab:rgb(${l.rgb.join(',')})`} aria-hidden="true"><Icon name={LAB_ICON[l.id]} /></span>
+              <h3><bdi dir="ltr">{l.name}</bdi></h3>
+              <a class="lab__open" href={l.url} target="_blank" rel="noopener"><span><T k="open" /> <bdi dir="ltr">{l.name}</bdi></span><Icon name="arrow-up-right" class="ic-dir" /><T class="sr" k="newtab" /></a>
+            </header>
+            <T as="p" class="lab__line" k={`lab.${l.id}.line`} />
+            <Figure id={l.id} size="mini" />
+            <Steps id={l.id} small />
+            <ul class="tags lat">{l.tags.map((tag) => <li>{tag}</li>)}</ul>
+          </article>
+        ))
+      }
+    </div>
+    <p class="platform" data-r><Icon name="layers" /><T k="labs.platform" /></p>
+  </div>
+</section>

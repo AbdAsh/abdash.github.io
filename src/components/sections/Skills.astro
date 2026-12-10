@@ -1,0 +1,30 @@
+---
+/** 07 Skills: the technologies, grouped as they are in src/data/site.ts. */
+import Icon from '../Icon.astro'
+import Kicker from '../Kicker.astro'
+import T from '../T.astro'
+import { skills } from '../../data/site'
+import { SKILL_ICON } from '../../lib/icons'
+
+const groups = new Map<string, string[]>()
+for (const s of skills) groups.set(s.category, [...(groups.get(s.category) ?? []), s.name])
+---
+
+<section class="sec" id="skills" data-n="07" aria-labelledby="h-skills">
+  <div class="wrap skills">
+    <div data-r>
+      <Kicker chapter="skills" k="k.skills" />
+      <T as="h2" id="h-skills" k="skills.h" />
+    </div>
+    <dl class="sk" data-r style="--i:1">
+      {
+        [...groups].map(([category, names]) => (
+          <div class="sk__row">
+            <dt><span class="kic kic--soft" aria-hidden="true"><Icon name={SKILL_ICON[category]} /></span><T k={`skill.${category}`} /></dt>
+            <dd><ul class="tags lat">{names.map((name) => <li>{name}</li>)}</ul></dd>
+          </div>
+        ))
+      }
+    </dl>
+  </div>
+</section>

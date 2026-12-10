@@ -2,16 +2,17 @@
 import { defineConfig } from 'astro/config';
 
 import react from '@astrojs/react';
-import vue from '@astrojs/vue';
-import svelte from '@astrojs/svelte';
 
 // https://astro.build/config
 export default defineConfig({
   site: 'https://abdash.net',
   output: 'static',
-  integrations: [
-    react(),
-    vue(),
-    svelte(),
-  ],
+  // English at /, Arabic at /ar/. Components read the page's language from Astro.currentLocale.
+  i18n: {
+    defaultLocale: 'en',
+    locales: ['en', 'ar'],
+    routing: { prefixDefaultLocale: false },
+  },
+  // React is here for one island: the voice agent in the Interview chapter.
+  integrations: [react()],
 });

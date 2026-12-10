@@ -1,0 +1,42 @@
+---
+/** 08 Contact: the address, with a button that copies it, and where else to find him. */
+import Icon from '../Icon.astro'
+import Kicker from '../Kicker.astro'
+import T from '../T.astro'
+import { identity } from '../../data/site'
+
+const [user, domain] = identity.email.split('@')
+const links = [
+  { icon: 'github', name: 'GitHub', href: `https://github.com/${identity.github}`, text: `github.com/${identity.github}` },
+  { icon: 'linkedin', name: 'LinkedIn', href: `https://www.linkedin.com/in/${identity.linkedin}`, text: `linkedin.com/in/${identity.linkedin}` },
+]
+---
+
+<section class="sec sec--band" id="contact" data-n="08" aria-labelledby="h-contact">
+  <div class="wrap contact">
+    <div data-r>
+      <Kicker chapter="contact" k="k.contact" />
+      <T as="h2" id="h-contact" k="contact.h" />
+      <T as="p" class="lead" k="contact.p" />
+      <div class="mail">
+        <span class="kic" aria-hidden="true"><Icon name="mail" /></span>
+        <bdi dir="ltr" class="mail__a" id="mail"><a href={`mailto:${identity.email}`}>{user}<wbr />@{domain}</a></bdi>
+        <button class="btn" type="button" id="copy"><Icon name="copy" /><T id="copy-t" k="copy" /></button>
+      </div>
+    </div>
+    <dl class="links" data-r style="--i:1">
+      {
+        links.map((l) => (
+          <div>
+            <dt><Icon name={l.icon} /><bdi dir="ltr">{l.name}</bdi></dt>
+            <dd><a href={l.href} target="_blank" rel="noopener"><bdi dir="ltr">{l.text}</bdi><Icon name="arrow-up-right" class="ic-dir" /><T class="sr" k="newtab" /></a></dd>
+          </div>
+        ))
+      }
+      <div>
+        <dt><Icon name="flask-conical" /><T k="nav.labs" /></dt>
+        <dd><a href="https://labs.abdash.net/" target="_blank" rel="noopener"><bdi dir="ltr">labs.abdash.net</bdi><Icon name="arrow-up-right" class="ic-dir" /><T class="sr" k="newtab" /></a></dd>
+      </div>
+    </dl>
+  </div>
+</section>

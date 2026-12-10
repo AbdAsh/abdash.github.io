@@ -1,0 +1,23 @@
+---
+/**
+ * One translated element.
+ *
+ * Renders the string for the page's language and marks the element with its
+ * key, which is how the language switch finds it again to mirror the page in
+ * place. The string is HTML from src/i18n, never visitor input.
+ */
+import { t, type Lang } from '../i18n'
+
+interface Props {
+  /** The key in the string tables. */
+  k: string
+  /** The element to render. */
+  as?: string
+  [attribute: string]: unknown
+}
+
+const { k, as: Tag = 'span', ...rest } = Astro.props
+const lang = (Astro.currentLocale ?? 'en') as Lang
+---
+
+<Tag {...rest} data-i18n={k} set:html={t(lang, k)} />

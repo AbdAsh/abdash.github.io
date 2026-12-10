@@ -1,0 +1,41 @@
+---
+/**
+ * The frame of an explainer figure, rendered at build time.
+ *
+ * The stage gets its final size from the figure's grid, so the page has its
+ * final height before any script runs and a link to a chapter lands where it
+ * points. The engine (src/figures/engine.js) then draws the boxes and wires.
+ */
+import { figures } from '../figures'
+import { figureNo } from '../figures/order'
+import { frameHtml } from '../figures/fmt'
+import { glyph } from '../lib/icons'
+import type { Lang } from '../i18n'
+
+interface Props {
+  id: string
+  size?: 'card' | 'mini' | 'scene'
+  /** `pin`: the figure stays on screen while the steps beside it scroll and set its step. */
+  mode?: 'pin'
+  /** A still: the figure shows this step and has no autoplay. */
+  fixed?: number
+  class?: string
+}
+
+const { id, size, mode, fixed, class: cls } = Astro.props
+const figure = figures[id]
+if (!figure) throw new Error(`Figure.astro: there is no figure called "${id}"`)
+
+const lang = (Astro.currentLocale ?? 'en') as Lang
+const total = figure.steps.length
+const step = fixed ?? (mode === 'pin' ? 1 : total)
+---
+
+<figure
+  class:list={['xf', `xf--${size ?? figure.size ?? 'card'}`, cls]}
+  data-fig={id}
+  data-size={size}
+  data-mode={mode}
+  data-fixed={fixed}
+  set:html={frameHtml(figure, { lang, no: figureNo(id), step, mark: mode === 'pin' && total > 1, glyph })}
+/>

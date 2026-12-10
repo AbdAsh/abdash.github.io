@@ -1,0 +1,65 @@
+---
+/**
+ * The bar that stays at the top: the logo, the chapter navigation (a menu under
+ * 1100px), and the language, motion and theme controls.
+ *
+ * The language switch is two links, so it works as plain navigation between /
+ * and /ar/. With scripts running, src/scripts/site.ts intercepts them and
+ * mirrors the page in place instead.
+ */
+import Icon from './Icon.astro'
+import Logo from './Logo.astro'
+import T from './T.astro'
+import { CHAPTERS } from '../lib/chapters'
+import { CHAPTER_ICON } from '../lib/icons'
+import { LANGS, NAMES, PATHS, dir, other, plain, type Lang } from '../i18n'
+
+const lang = (Astro.currentLocale ?? 'en') as Lang
+const o = other(lang)
+const total = String(CHAPTERS.length).padStart(2, '0')
+---
+
+<header class="bar" id="bar">
+  <div class="wrap bar__in">
+    <a class="brand" href="#top" aria-label={plain(lang, 'brand.aria')} data-i18n-a="aria-label:brand.aria">
+      <span class="tile"><Logo alt="abdash" width={45} height={32} /></span>
+    </a>
+    <button class="chap" type="button" id="chap" aria-expanded="false" aria-controls="chapters">
+      <Icon name="menu" class="chap__ic" /><T class="chap__w" k="chapters" /><bdi dir="ltr" class="chap__n" id="here-n">01/{total}</bdi><span class="chap__t" id="here-t">{plain(lang, CHAPTERS[0].label)}</span>
+    </button>
+    <nav class="nav" id="chapters" aria-label={plain(lang, 'nav.aria')} data-i18n-a="aria-label:nav.aria">
+      <ol>
+        {
+          CHAPTERS.map((c, i) => (
+            <li class={i === 0 ? 'nav__top' : undefined}>
+              <a href={`#${c.id}`}>
+                <Icon name={CHAPTER_ICON[c.id]} class="nav__ic" /><bdi dir="ltr" class="nav__n">{String(i + 1).padStart(2, '0')}</bdi><T k={c.label} />
+              </a>
+            </li>
+          ))
+        }
+      </ol>
+    </nav>
+    <div class="ctl">
+      <div class="lang" role="group" aria-label={plain(lang, 'lang.aria')} data-i18n-a="aria-label:lang.aria">
+        {
+          LANGS.map((l) => (
+            <a href={PATHS[l]} lang={l} dir={dir(l)} hreflang={l} data-lang={l} aria-current={l === lang ? 'true' : undefined}>
+              {NAMES[l]}
+            </a>
+          ))
+        }
+      </div>
+      <a class="lang1" id="lang1" href={PATHS[o]} hreflang={o} data-switch aria-label={plain(lang, 'lang.to')} data-i18n-a="aria-label:lang.to">
+        <span id="lang1-t" lang={o} dir={dir(o)}>{NAMES[o]}</span>
+      </a>
+      <button class="switch" type="button" id="motion" role="switch" aria-checked="true" title={plain(lang, 'motion')} data-i18n-a="title:motion">
+        <T class="switch__l" k="motion" /><span class="switch__track" aria-hidden="true"><span class="switch__thumb"></span></span>
+      </button>
+      <button class="ib theme" type="button" id="theme" aria-pressed="false" aria-label={plain(lang, 'theme')} data-i18n-a="aria-label:theme">
+        <Icon name="sun" class="i-sun" /><Icon name="moon" class="i-moon" />
+      </button>
+    </div>
+  </div>
+  <div class="progress" aria-hidden="true"></div>
+</header>

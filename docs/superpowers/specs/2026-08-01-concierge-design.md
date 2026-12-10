@@ -3,7 +3,7 @@
 **Date:** 2026-08-01
 **Supersedes:** `archive/2026-07-18-voice-concierge-design.md`
 **Depends on:** `2026-08-01-platform-design.md`
-**One-liner:** An embedded voice agent on the AI tab — "interview my AI" — that has ingested the
+**One-liner:** An embedded voice agent on abdash.net — "interview my AI" — that has ingested the
 CV, site content, and project case studies, and answers questions about the author's experience
 out loud, in realtime, over a voice loop built rather than rented.
 

@@ -1,0 +1,565 @@
+/*
+ * What stays on screen around the chapters: the header bar with its chapter
+ * navigation, language, motion and theme controls and the progress line, and
+ * the footer.
+ */
+
+/* Bar */
+.bar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 50;
+  background: var(--surface);
+  border-block-end: 1px solid var(--line);
+}
+
+.bar__in {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: var(--bar);
+}
+
+.brand {
+  flex: none;
+  display: inline-flex;
+  line-height: 0;
+}
+
+.brand .tile {
+  padding: 7px;
+  border-color: transparent;
+  background: transparent;
+}
+
+.brand .tile img {
+  inline-size: 39px;
+  block-size: auto;
+}
+
+:root[data-theme='dark'] .brand .tile {
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+.chap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 44px;
+  min-inline-size: 0;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: var(--r-pill);
+  background: var(--fill);
+  font-weight: 500;
+  font-size: 0.875rem;
+  line-height: 1.2;
+  white-space: nowrap;
+  transition: background-color var(--t-fast) var(--e-micro);
+}
+
+.chap:hover {
+  background: var(--fill-2);
+}
+
+.chap__w {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chap__n {
+  font-family: var(--f-mono);
+  font-weight: 400;
+  font-size: 0.75rem;
+  color: var(--ink-2);
+}
+
+.chap__t {
+  display: none;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+.chap__ic {
+  display: none;
+}
+
+.nav {
+  display: none;
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 100%;
+  max-block-size: calc(100svh - var(--bar));
+  overflow: auto;
+  background: var(--surface);
+  padding: 2px var(--pad) 14px;
+  border-end-start-radius: var(--r-lg);
+  border-end-end-radius: var(--r-lg);
+  box-shadow: var(--sh);
+}
+
+.bar.is-open .nav {
+  display: block;
+}
+
+html:not([data-motion='reduced']) .bar.is-open .nav {
+  animation: drop var(--t-base) var(--e-out) both;
+}
+
+@keyframes drop {
+  from {
+    opacity: 0;
+    translate: 0 -8px;
+  }
+
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+.nav ol {
+  max-inline-size: 1200px;
+  margin-inline: auto;
+}
+
+.nav a {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-block-size: 48px;
+  padding-inline: 10px;
+  border-block-end: 1px solid transparent;
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  font-weight: 500;
+  font-size: 1rem;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.nav__n {
+  font-family: var(--f-mono);
+  font-weight: 400;
+  font-size: 0.75rem;
+  color: var(--ink-3);
+}
+
+.nav__ic {
+  color: var(--ink-3);
+}
+
+.nav a:hover {
+  color: var(--ink);
+  background: var(--fill);
+}
+
+.nav a[aria-current] {
+  background: var(--fill-2);
+  color: var(--ink);
+}
+
+.nav a[aria-current] .nav__n {
+  color: var(--accent-2-ink);
+}
+
+.ctl {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+
+.ib {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  transition: background-color var(--t-fast) var(--e-micro);
+  border-radius: 50%;
+}
+
+.ib:hover,
+.switch:hover {
+  background: var(--bg-2);
+}
+
+.theme .i-moon {
+  display: none;
+}
+
+:root[data-theme='dark'] .theme .i-moon {
+  display: block;
+}
+
+:root[data-theme='dark'] .theme .i-sun {
+  display: none;
+}
+
+.switch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  padding: 0 4px;
+  background: transparent;
+  border: 0;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--ink-2);
+  transition: background-color var(--t-fast) var(--e-micro);
+  border-radius: var(--r-pill);
+}
+
+.switch__l {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.switch__track {
+  position: relative;
+  flex: none;
+  inline-size: 36px;
+  block-size: 20px;
+  border: 1px solid var(--ink-3);
+  border-radius: 10px;
+  background: var(--bg);
+  transition: background-color var(--t-fast) var(--e-micro);
+}
+
+.switch__thumb {
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-start: 3px;
+  inline-size: 12px;
+  block-size: 12px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  transition:
+    translate var(--t-fast) var(--e-micro),
+    background-color var(--t-fast) var(--e-micro);
+}
+
+.switch[aria-checked='true'] .switch__track {
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+.switch[aria-checked='true'] .switch__thumb {
+  translate: calc(16px * var(--dir)) 0;
+  background: var(--bg);
+}
+
+.lang {
+  display: none;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--r-pill);
+  background: var(--fill);
+}
+
+.lang a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 44px;
+  min-block-size: 38px;
+  padding: 0 12px;
+  border-radius: var(--r-pill);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--ink-2);
+  text-decoration: none;
+  transition:
+    background-color var(--t-fast) var(--e-micro),
+    color var(--t-fast) var(--e-micro);
+}
+
+.lang a:hover {
+  color: var(--ink);
+  background: var(--fill-2);
+}
+
+.lang a[aria-current] {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.lang1 {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: var(--r-pill);
+  background: var(--fill);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--ink);
+  text-decoration: none;
+  transition: background-color var(--t-fast) var(--e-micro);
+}
+
+.lang1:hover {
+  background: var(--fill-2);
+}
+
+.lang1 span {
+  line-height: 1.2;
+}
+
+.progress {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: -1px;
+  block-size: 2px;
+  background: var(--accent-2);
+  transform: scaleX(var(--p, 0));
+  transform-origin: 0 50%;
+  pointer-events: none;
+}
+
+[dir='rtl'] .progress {
+  transform-origin: 100% 50%;
+}
+
+html[data-motion='reduced'] .progress {
+  display: none;
+}
+
+@supports (animation-timeline: scroll()) {
+  html:not([data-motion='reduced']) .progress {
+    animation: grow-x linear both;
+    animation-timeline: scroll(root block);
+  }
+}
+
+@keyframes grow-x {
+  from {
+    transform: scaleX(0);
+  }
+
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@media (max-width: 389.98px) {
+  .chap__w {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .chap__ic {
+    display: block;
+  }
+}
+
+@media (min-width: 600px) {
+  .bar__in {
+    gap: 10px;
+  }
+
+  .chap {
+    padding-inline: 12px;
+    gap: 8px;
+  }
+
+  .chap__t {
+    display: block;
+    padding-inline-start: 8px;
+    border-inline-start: 1px solid var(--line-2);
+  }
+
+  .ctl {
+    gap: 6px;
+  }
+
+  .nav ol {
+    display: grid;
+    grid-template-rows: repeat(4, auto);
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    column-gap: var(--gap);
+  }
+}
+
+@media (min-width: 1100px) {
+  .bar__in {
+    gap: 8px;
+  }
+
+  .brand .tile {
+    padding: 8px;
+  }
+
+  .brand .tile img {
+    inline-size: 45px;
+  }
+
+  .chap,
+  .lang1,
+  .nav__top {
+    display: none;
+  }
+
+  .nav {
+    display: block;
+    position: static;
+    max-block-size: none;
+    overflow: visible;
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    animation: none;
+  }
+
+  .nav ol {
+    display: flex;
+    column-gap: 0;
+    max-inline-size: none;
+    margin: 0;
+  }
+
+  .nav a {
+    gap: 6px;
+    min-block-size: 44px;
+    border: 0;
+    font-size: 0.875rem;
+    border-radius: var(--r-pill);
+  }
+
+  .nav__ic {
+    display: none;
+  }
+
+  .lang {
+    display: inline-flex;
+  }
+}
+
+@media (min-width: 1200px) {
+  .bar__in {
+    gap: 12px;
+  }
+
+  .nav a {
+    font-size: var(--fs-sm);
+  }
+
+  .switch {
+    padding: 0 8px;
+  }
+
+  .switch__l {
+    position: static;
+    inline-size: auto;
+    block-size: auto;
+    overflow: visible;
+    clip-path: none;
+  }
+}
+
+/* Footer */
+.foot {
+  padding-block: 32px 40px;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+.foot__in {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px var(--gap);
+  align-items: start;
+}
+
+.foot__id {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.foot .tile {
+  padding: 10px 12px;
+}
+
+.foot__nav ol {
+  columns: 2;
+  column-gap: 24px;
+}
+
+.foot__nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 44px;
+  color: var(--ink-2);
+}
+
+.foot__nav a:hover {
+  color: var(--ink);
+}
+
+.foot__nav .nav__n {
+  color: var(--ink-3);
+}
+
+.foot__notes p + p {
+  margin-block-start: 4px;
+}
+
+.foot__draft {
+  color: var(--accent-2-ink);
+}
+
+.foot__top {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 44px;
+  margin-block-start: 4px;
+}
+
+@media (min-width: 960px) {
+  .foot__in {
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.2fr);
+  }
+
+  .foot__nav {
+    justify-self: center;
+  }
+
+  .foot__nav a {
+    min-block-size: 34px;
+  }
+}
+
+/* These three controls only do something with scripts running. Without them, the footer's chapter list and the language links still work. */
+html:not(.js) :is(.chap, #motion, #theme) {
+  display: none;
+}

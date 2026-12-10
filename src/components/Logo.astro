@@ -1,0 +1,26 @@
+---
+/**
+ * The logo, as the page shows it.
+ *
+ * public/logo.png (442 x 316, 73 KB) is the original and stays at /logo.png for
+ * link previews. The page never shows it wider than 168px, so it uses a copy at
+ * twice that, in lossless WebP: the same pixels as a plain resize, at about a
+ * third of the weight. To remake it after the original changes:
+ *
+ *   node -e "require('sharp')('public/logo.png').resize({width:336}).webp({lossless:true}).toFile('src/assets/logo-336.webp')"
+ */
+import logo from '../assets/logo-336.webp'
+
+interface Props {
+  alt: string
+  /** The size attributes. The stylesheet sets the size actually shown. */
+  width: number
+  height: number
+  /** For the copy at the foot of the page. */
+  lazy?: boolean
+}
+
+const { alt, width, height, lazy } = Astro.props
+---
+
+<img src={logo.src} alt={alt} width={width} height={height} loading={lazy ? 'lazy' : undefined} decoding="async" />

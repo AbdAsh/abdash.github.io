@@ -1,50 +1,83 @@
-# abdash.net — Personal Portfolio
+# abdash.net
 
-Source for [abdash.net](https://abdash.net), the personal portfolio of **Abdulrahman Mahmutoglu** — Senior Frontend & AI Engineer.
+Source for [abdash.net](https://abdash.net), the portfolio of **Abdulrahman Mahmutoglu**, Senior AI Fullstack Engineer.
 
-Built with [Astro](https://astro.build) as the static site framework, with interactive islands powered by React, Vue, and Svelte.
+One scrolling page in English (`/`) and Arabic (`/ar/`). A single switch mirrors the whole page in place, explainer figures included. Every role, lab and project has a figure that assembles step by step, and a voice agent answers questions about the work.
 
-## ✨ Sections
+Built with [Astro](https://astro.build) as a static site. The page is plain HTML, CSS and one script; React is used for one island, the voice agent.
 
-- **Hero** — intro with availability badge
-- **Experience** — animated timeline (React island)
-- **Projects** — filterable showcase (Svelte island)
-- **Skills** — grid with proficiency indicators (Vue island)
-- **AI** — AI & automation project highlights
-- **About / Contact** — bio and contact form
+## Commands
 
-## 🗂 Project Structure
+| Command | What it does |
+| :-- | :-- |
+| `npm install` | Install dependencies |
+| `npm run dev` | Dev server at `localhost:4321` |
+| `npm run build` | Build the site into `dist/` |
+| `npm run preview` | Serve the build locally |
+| `npm test` | Unit tests (content, string tables, figure data, voice loop, dossier) |
+| `npm run check` | Build, then drive the result in a browser: figure geometry and page behaviour |
+| `npm run dossier` | Regenerate what the voice agent knows (see below) |
+
+`npm run check` needs Chrome or Chromium on the machine. Set `CHROME_PATH` if it is not in a usual place.
+
+Pushing to `main` deploys to GitHub Pages. The workflow builds; it does not run the tests or the checks, so run them before merging.
+
+## Where things are
 
 ```text
 src/
+├── data/site.ts          Every fact, in English: identity, jobs, projects, skills, labs
+├── i18n/                 The string tables. en.ts assembles facts + wording; ar.ts is the Arabic
+├── figures/
+│   ├── data/<id>.ts      One explainer figure each: boxes on a grid, wires, steps
+│   ├── fmt.ts            Figure text to HTML, shared by the build and the browser
+│   └── engine.js         Draws the figures in the browser and routes their wires
 ├── components/
-│   ├── islands/
-│   │   ├── ExperienceTimeline.tsx   # React
-│   │   ├── ProjectsShowcase.svelte  # Svelte
-│   │   └── SkillsGrid.vue           # Vue
-│   └── *.astro                      # Static Astro components
-├── layouts/
-│   └── MainLayout.astro
-├── pages/
-│   └── index.astro
-└── styles/
-    └── global.css
+│   ├── sections/         The eight chapters
+│   └── concierge/        The voice agent (React): voice loop, transport, panel
+├── scripts/site.ts       The page's one script: language switch, theme, motion, menu
+├── styles/               tokens, base, chrome, sections, figures, motion
+├── layouts/ and pages/   The document, and the two routes
+scripts/
+├── build-dossier.ts      Compiles the agent's knowledge base
+├── check-figures.mjs     Measures every arrow in the built page
+└── check-site.mjs        Behaviour checks on the built page
+docs/superpowers/         Specs and plans, including the labs the page links to
 ```
 
-## 🧞 Commands
+## Changing content
 
-| Command           | Action                                      |
-| :---------------- | :------------------------------------------ |
-| `npm install`     | Install dependencies                        |
-| `npm run dev`     | Start local dev server at `localhost:4321`  |
-| `npm run build`   | Build production site to `./dist/`          |
-| `npm run preview` | Preview build locally before deploying      |
+Facts live in **`src/data/site.ts`** and nowhere else. The page renders from it, and so does the voice agent's dossier.
 
-## 🛠 Tech Stack
+1. Edit `src/data/site.ts`.
+2. If you added an entry or changed wording that is translated, give `src/i18n/ar.ts` the same key. `npm test` fails when the two tables differ.
+3. Run `npm run dossier` and read the diff of `src/data/dossier.md`: that file is what the agent will say.
+4. Redeploy the `concierge-turn` function from the `abdash-labs` repo. Until then the live agent keeps its old dossier. `npm run dossier` also writes the copy that function compiles in when `abdash-labs` is checked out beside this repo; otherwise pass `-- --edge <path to dossier.ts>`.
 
-- **Astro** — static site generation with island architecture
-- **React** — experience timeline component
-- **Vue 3** — skills grid component
-- **Svelte 5** — projects showcase component
-- **TypeScript** — throughout
-- **GitHub Pages** — hosting via `abdash.net` custom domain
+### Arabic
+
+`src/i18n/ar.ts` holds the page's Arabic, and each figure in `src/figures/data/` carries its own. `arabic.reviewed` in `src/data/site.ts` records that the owner has read them; while it is `false`, the footer says the Arabic is a draft.
+
+Names of companies, products and technologies stay in Latin script: wrap them as `[[Name]]` and they are rendered left to right inside the Arabic sentence.
+
+## Changing a figure
+
+A figure is data: nodes placed on a grid (`at` for the wide layout, `n` for the narrow one), edges between them, and steps. `src/figures/types.ts` documents every field.
+
+After any change to a figure or to the engine:
+
+```sh
+npm run check
+```
+
+`check-figures` reads the laid-out figures back from the browser, at desktop and phone width and in both languages, and fails if an arrow does not meet its box at the middle, a wire crosses a box, boxes overlap, or a label is clipped or set smaller to fit.
+
+## The voice agent
+
+The agent's function only accepts requests from `https://abdash.net`, so it cannot be exercised end to end from a local build. `npm run check` covers the typed path against a stubbed network, and `npm test` covers the voice loop with fake speech backends. Voice itself is checked on the live site.
+
+## Notes
+
+- Light is the default theme for every visitor; dark is a choice, remembered in the browser. The page does not follow the system's colour scheme.
+- Old `?tab=` links from the previous design still work: `?tab=ai` opens Labs, and so on (`src/lib/legacy.ts`).
+- Icons are [Lucide](https://lucide.dev) (ISC). Fonts are IBM Plex, served from this site.

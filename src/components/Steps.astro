@@ -1,0 +1,19 @@
+---
+/** A figure's steps, written out. Each one is clickable once the engine has started, and they are the whole figure when it has not. */
+import { figures } from '../figures'
+import { stepsHtml } from '../figures/fmt'
+import type { Lang } from '../i18n'
+
+interface Props {
+  id: string
+  small?: boolean
+}
+
+const { id, small } = Astro.props
+const figure = figures[id]
+if (!figure) throw new Error(`Steps.astro: there is no figure called "${id}"`)
+
+const lang = (Astro.currentLocale ?? 'en') as Lang
+---
+
+<ol class:list={['xf-steps', small && 'xf-steps--sm']} data-xf-steps={id} set:html={stepsHtml(figure, lang)} />
