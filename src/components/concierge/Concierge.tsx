@@ -29,9 +29,9 @@ type Screen = 'idle' | 'voice' | 'text'
  * transcript, the prepared questions, a typed-question form, and a footer with
  * the privacy note and whatever the current screen can do next.
  *
- * A question, prepared or typed, always works. Before a session it starts one
- * (voice where the browser can, typed where it cannot); during a voice session
- * it goes through the same turn machinery as speech.
+ * A question, prepared or typed, always works. Before a session it is answered
+ * in writing; during a voice session it goes through the same turn machinery as
+ * speech. The microphone starts from its own button and nowhere else.
  */
 export default function Concierge() {
   const [screen, setScreen] = useState<Screen>('idle')
@@ -68,9 +68,34 @@ export default function Concierge() {
   // navigation, a hot reload. Nothing should outlive the widget.
   useEffect(() => () => endVoice(), [endVoice])
 
+  /**
+   * The browser refused the microphone.
+   *
+   * The loop stops itself when that happens, and with it the voice screen is
+   * dead: its form and its prepared questions talk to a loop that no longer
+   * listens or answers, and an answer that was on its way is dropped. So the
+   * panel moves to the typed screen, where everything works, and takes an
+   * unanswered question along to be asked there.
+   */
+  const micRefused = useCallback(() => {
+    const last = historyRef.current.at(-1)
+    const unanswered = last?.role === 'user' ? last.content : undefined
+    endVoice()
+    // The typed screen adds the question back when it asks it.
+    if (unanswered) setMessages((prev) => (prev.at(-1)?.role === 'user' ? prev.slice(0, -1) : prev))
+    setPending(unanswered)
+    setError(
+      'The microphone is blocked for this site, so this carries on in writing. Allow it in your browser if you would rather talk.',
+    )
+    setScreen('text')
+  }, [endVoice])
+
   const startVoice = useCallback(
-    (firstQuestion?: string) => {
+    () => {
       setError(null)
+      // A question handed to the typed screen earlier has been asked; without
+      // this it would be asked again on the way back from voice.
+      setPending(undefined)
       setScreen('voice')
       setRemainingMs(SESSION_MS)
 
@@ -87,12 +112,11 @@ export default function Concierge() {
           setPartial(answer)
         },
         onError: (e) => {
+          if (e instanceof Error && /not-allowed/.test(e.message)) return micRefused()
           setError(
             e instanceof ConciergeError
               ? e.friendly
-              : e instanceof Error && /not-allowed/.test(e.message)
-                ? 'I need microphone access to listen. Enable it in your browser, or type your question instead.'
-                : 'Something went wrong. You can keep going, or type your question instead.',
+              : 'Something went wrong. You can keep going, or type your question instead.',
           )
         },
       })
@@ -114,22 +138,26 @@ export default function Concierge() {
       loopRef.current = loop
       try {
         loop.start()
-        if (firstQuestion) loop.sendText(firstQuestion)
       } catch {
+        loopRef.current = null
         setError('I could not start the microphone. Type your question instead.')
         setScreen('text')
       }
     },
-    [],
+    [micRefused],
   )
 
-  /** A question asked before any session: voice if the browser can, typed if it cannot. */
+  /**
+   * A question asked before any session is answered in writing, whatever the
+   * browser can do. Choosing a question is not asking to be listened to:
+   * starting the microphone for it put a permission prompt in front of someone
+   * who only wanted to read an answer, and where the microphone was blocked the
+   * question was sent and its answer never shown.
+   */
   const startWith = (question: string) => {
-    if (supported) startVoice(question)
-    else {
-      setPending(question)
-      setScreen('text')
-    }
+    setError(null)
+    setPending(question)
+    setScreen('text')
   }
 
   /**
@@ -142,6 +170,7 @@ export default function Concierge() {
     const spoken = partialRef.current.trim()
     endVoice()
     if (spoken) setMessages((prev) => [...prev, { role: 'assistant', content: spoken }])
+    setPending(undefined)
     setScreen('text')
   }
 
@@ -211,13 +240,7 @@ export default function Concierge() {
             )}
           </div>
           <Chips items={suggestions} onPick={startWith} />
-          <AskForm
-            onAsk={(question) => {
-              // Someone who typed wants to read the answer, whatever the browser can do.
-              setPending(question)
-              setScreen('text')
-            }}
-          />
+          <AskForm onAsk={startWith} />
         </>
       )}
 
