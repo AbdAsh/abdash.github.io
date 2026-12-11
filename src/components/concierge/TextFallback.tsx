@@ -16,12 +16,18 @@ export default function TextFallback({
   suggestions,
   autoFocus = false,
   initialQuestion,
+  onQuestion,
+  onPartial,
 }: {
   messages: Turn[]
   setMessages: (update: (prev: Turn[]) => Turn[]) => void
   suggestions: readonly string[]
   autoFocus?: boolean
   initialQuestion?: string
+  /** The visitor asked something here (not the question carried in from elsewhere). */
+  onQuestion?: () => void
+  /** The part of an answer that has arrived so far; empty once it is finished or gone. */
+  onPartial?: (text: string) => void
 }) {
   const [partial, setPartial] = useState('')
   const [busy, setBusy] = useState(false)
@@ -30,28 +36,39 @@ export default function TextFallback({
   const historyRef = useRef<Turn[]>(messages)
   historyRef.current = messages
 
-  // "End" unmounts this panel while an answer may still be streaming. Without
-  // this guard the answer landed in the conversation that had just been cleared.
+  // "End" and "Switch to voice" unmount this panel while an answer may still be
+  // streaming. Without this guard the answer landed in the conversation that had
+  // just been cleared; and the request is dropped, since nobody is reading it.
   const alive = useRef(true)
+  const request = useRef<AbortController | null>(null)
   useEffect(() => {
     alive.current = true
     return () => {
       alive.current = false
+      request.current?.abort()
     }
   }, [])
 
+  // Kept in refs so that `ask` does not change identity when the parent renders.
+  const notify = useRef({ onQuestion, onPartial })
+  notify.current = { onQuestion, onPartial }
+
   const ask = useCallback(
-    async (question: string) => {
+    async (question: string, carried = false) => {
+      if (!carried) notify.current.onQuestion?.()
       setError(null)
       setBusy(true)
       setMessages((prev) => [...prev, { role: 'user', content: question }])
 
+      const controller = new AbortController()
+      request.current = controller
       let answer = ''
       try {
-        for await (const token of askConcierge(question, historyRef.current)) {
+        for await (const token of askConcierge(question, historyRef.current, { signal: controller.signal })) {
           if (!alive.current) return
           answer += token
           setPartial(answer)
+          notify.current.onPartial?.(answer)
         }
         if (answer.trim() && alive.current) {
           setMessages((prev) => [...prev, { role: 'assistant', content: answer.trim() }])
@@ -65,6 +82,7 @@ export default function TextFallback({
         if (alive.current) {
           setPartial('')
           setBusy(false)
+          notify.current.onPartial?.('')
         }
       }
     },
@@ -77,7 +95,7 @@ export default function TextFallback({
   useEffect(() => {
     if (initialQuestion && !fired.current) {
       fired.current = true
-      void ask(initialQuestion)
+      void ask(initialQuestion, true)
     }
   }, [initialQuestion, ask])
 
