@@ -17,7 +17,7 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 const copy: Record<string, string> = {
   // Document
   skip: 'Skip to content',
-  description: 'Abdulrahman Mahmutoglu builds production agentic AI systems, RAG pipelines and the web platforms around them. Based in Lusail, Qatar. One page in English and Arabic, with an explainer figure for every role, project and lab.',
+  description: 'Abdulrahman Mahmutoglu builds production agentic AI systems, RAG pipelines and the web platforms around them. Based in Lusail, Qatar.',
 
   // Header
   'lang.now': 'Language: English. The page reads left to right.',

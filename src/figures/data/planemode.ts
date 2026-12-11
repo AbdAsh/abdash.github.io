@@ -2,7 +2,7 @@ import type { Figure } from '../types'
 
 /* Lab — PlaneMode. Facts from docs/superpowers/specs/2026-08-01-planemode-design.md: a PWA; WebLLM engine in a Web Worker running on WebGPU;
    model weights are downloaded once and cached in the browser; a service worker precaches the app shell for full offline boot;
-   three modes (chat, translate, summarise) on one engine. */
+   one mode so far, chat. The spec's translate and summarise modes are its second phase and are not built, so the figure does not show them. */
 const figure: Figure = {
   size: 'mini',
   title: {
@@ -10,8 +10,8 @@ const figure: Figure = {
     ar: 'بعد تنزيل واحد، يعمل النموذج على جهازك بلا شبكة.',
   },
   alt: {
-    en: 'Diagram. On the first visit the model weights are downloaded from the network and cached on the device. WebLLM loads them and runs the model on WebGPU for the chat, translate and summarise interface. After that the network is not needed and the app works offline.',
-    ar: 'مخطط. في الزيارة الأولى تُنزَّل أوزان النموذج من الشبكة وتُخزَّن على الجهاز. يحمّلها [[WebLLM]] ويشغّل النموذج على [[WebGPU]] لواجهة المحادثة والترجمة والتلخيص. بعد ذلك لا حاجة إلى الشبكة ويعمل التطبيق دون اتصال.',
+    en: 'Diagram. On the first visit the model weights are downloaded from the network and cached on the device. WebLLM loads them and runs the model on WebGPU for the chat interface. After that the network is not needed and the app works offline.',
+    ar: 'مخطط. في الزيارة الأولى تُنزَّل أوزان النموذج من الشبكة وتُخزَّن على الجهاز. يحمّلها [[WebLLM]] ويشغّل النموذج على [[WebGPU]] لواجهة المحادثة. بعد ذلك لا حاجة إلى الشبكة ويعمل التطبيق دون اتصال.',
   },
   grid: { cols: 12, rows: 9 },
   narrow: { cols: 7, rows: 15 },
@@ -21,7 +21,7 @@ const figure: Figure = {
   nodes: [
     { id: 'net', icon: 'globe', tone: 'mute', at: [10, 5, 3, 2], n: [2, 1, 5, 2], s: 1, label: { en: 'Network', ar: 'الشبكة' }, sub: { en: 'first visit', ar: 'الزيارة الأولى' } },
     { id: 'cache', icon: 'hard-drive', kind: 'db', tone: 'soft', at: [6, 5, 3, 2], n: [2, 5, 5, 2], s: 1, label: { en: 'Model weights', ar: 'أوزان النموذج' }, sub: { en: 'cached', ar: 'مخزَّنة' } },
-    { id: 'ui', kind: 'win', at: [1, 2, 4, 2], n: [5, 11, 3, 2], s: 2, label: { en: 'Chat · Translate · Summarise', ar: 'محادثة · ترجمة · تلخيص' } },
+    { id: 'ui', kind: 'win', at: [1, 2, 4, 2], n: [5, 11, 3, 2], s: 2, label: { en: 'Chat', ar: 'محادثة' } },
     { id: 'engine', icon: 'brain-circuit', tone: 'ink', at: [1, 5, 4, 2], n: [2, 8, 5, 2], s: 2, label: 'WebLLM', sub: { en: 'in a worker', ar: 'في [[Web Worker]]' } },
     { id: 'gpu', icon: 'cpu', tone: 'soft', at: [1, 8, 4, 2], n: [1, 11, 3, 2], s: 2, label: 'WebGPU' },
     { id: 'off', kind: 'check', tone: 'thread', at: [10, 8, 3, 2], n: [2, 14, 5, 2], s: 3, label: { en: 'Works offline', ar: 'يعمل دون اتصال' } },
@@ -45,8 +45,8 @@ const figure: Figure = {
     {
       title: { en: 'It runs on your own GPU', ar: 'يعمل على معالجك الرسومي' },
       body: {
-        en: '{{engine|WebLLM}} loads the weights and runs the model on {{gpu|WebGPU}}, in a worker so the page never blocks. Chat, translate and summarise all use that one engine.',
-        ar: 'يحمّل {{engine|[[WebLLM]]}} الأوزان ويشغّل النموذج على {{gpu|[[WebGPU]]}} داخل [[Web Worker]] فلا تتجمّد الصفحة. والمحادثة والترجمة والتلخيص كلها تستخدم ذلك المحرّك الواحد.',
+        en: '{{engine|WebLLM}} loads the weights and runs the model on {{gpu|WebGPU}}, in a worker so the page never blocks. The chat uses that engine.',
+        ar: 'يحمّل {{engine|[[WebLLM]]}} الأوزان ويشغّل النموذج على {{gpu|[[WebGPU]]}} داخل [[Web Worker]] فلا تتجمّد الصفحة. والمحادثة تستخدم ذلك المحرّك.',
       },
     },
     {

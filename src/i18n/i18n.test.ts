@@ -19,6 +19,16 @@ describe('string tables', () => {
     }
   })
 
+  it('keeps the search-result description short enough to be shown whole', () => {
+    // Search engines cut a description at roughly 160 characters. The first
+    // version of this page ran to 223, and it was the labs' own SEO reviewer
+    // (Critiq) that said so.
+    for (const lang of ['en', 'ar'] as const) {
+      expect(plain(lang, 'description').length, lang).toBeLessThanOrEqual(160)
+      expect(plain(lang, 'description').length, lang).toBeGreaterThanOrEqual(70)
+    }
+  })
+
   it('wraps Latin islands in Arabic text', () => {
     expect(t('ar', 'hero.role')).toContain('<bdi dir="ltr">Fullstack</bdi>')
   })
