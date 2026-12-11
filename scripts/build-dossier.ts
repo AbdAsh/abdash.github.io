@@ -254,8 +254,10 @@ function build(): string {
   w(
     '**Status: six of these are live and reachable at labs.abdash.net — Recto, AskSheet, ' +
       'Critiq, RAG Lab, GraphRead and PlaneMode, each at labs.abdash.net slash its name. They ' +
-      'are working demos under active development, not commercial products, and each opens on ' +
-      'a saved example so nothing needs setting up to see it. The seventh is the Concierge — ' +
+      'are working demos under active development, not commercial products. Recto, AskSheet, ' +
+      'RAG Lab and GraphRead open on a saved example and Critiq offers one, so nothing needs ' +
+      'setting up to see those five; PlaneMode has to download its model once before it can ' +
+      'answer. The seventh is the Concierge — ' +
       'the agent speaking now — which is embedded on abdash.net itself, not on labs.** ' +
       'They share one platform layer: one monorepo, one Cloudflare origin, one Supabase ' +
       'project, one anonymous login across all of them. It is fine to say a demo is live and ' +

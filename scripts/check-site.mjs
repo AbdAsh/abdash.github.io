@@ -7,8 +7,10 @@
  * clean in both languages, the language switch mirrors it in place and keeps
  * the reader's position, the theme and motion choices survive a reload, old
  * ?tab= links land on their chapter, the page reads with scripts off, and the
- * voice agent's typed path works (against a stubbed network: the real function
- * only answers requests from https://abdash.net).
+ * voice agent answers a question in writing whatever the microphone does
+ * (against a stubbed network and a stand-in microphone: the real function only
+ * answers requests from https://abdash.net, and a headless browser has no
+ * microphone to grant or refuse).
  *
  * It needs a Chrome on the machine (see scripts/lib/serve.mjs).
  */
@@ -420,6 +422,113 @@ const checks = {
       await context.close()
     }
   },
+
+  async 'a prepared question is answered in writing and never touches the microphone'() {
+    const { context, page, sent } = await agentPage({ mic: 'allow' })
+    await page.locator('.cg-chip').first().click()
+    await page.waitForFunction((text) => document.querySelector('.cg-msg-assistant')?.textContent.includes(text), ANSWER)
+    const state = await page.evaluate(() => ({
+      starts: window.__mic.starts,
+      status: document.querySelector('.cg-state').textContent.trim(),
+      asked: [...document.querySelectorAll('.cg-msg-user')].length,
+    }))
+    assert(state.starts === 0, 'choosing a question started the microphone')
+    assert(state.status === 'Typed', `the panel is on "${state.status}", not the typed screen`)
+    assert(sent.length === 1 && state.asked === 1, `the question was sent ${sent.length} times and shown ${state.asked} times`)
+    await context.close()
+  },
+
+  async 'a refused microphone moves the conversation to typing, and the form there works'() {
+    const { context, page, sent } = await agentPage({ mic: 'deny' })
+    await page.locator('.cg-start').click()
+    await page.waitForFunction(() => document.querySelector('.cg-state').textContent.trim() === 'Typed')
+    assert(/microphone/i.test(await page.locator('.cg-alert').first().innerText()), 'nothing says the microphone was refused')
+    assert(sent.length === 0, 'a refused microphone sent a question nobody asked')
+    await page.locator('.cg-input').fill('What does he do?')
+    await page.locator('.cg-form button').click()
+    await page.waitForFunction((text) => document.querySelector('.cg-msg-assistant')?.textContent.includes(text), ANSWER)
+    await context.close()
+  },
+
+  async 'a question in flight when the microphone is refused is still answered, once'() {
+    // The permission prompt can be answered late: the visitor is on the voice
+    // screen, picks a question, and only then blocks the microphone.
+    const { context, page, sent } = await agentPage({ mic: 'allow', delay: 700 })
+    await page.locator('.cg-start').click()
+    await page.waitForFunction(() => window.__mic.starts === 1)
+    await page.locator('.cg-chip').first().click()
+    await page.waitForFunction(() => document.querySelector('.cg-msg-user') !== null)
+    await page.evaluate(() => window.__mic.refuse())
+    await page.waitForFunction((text) => document.querySelector('.cg-msg-assistant')?.textContent.includes(text), ANSWER)
+    const shown = await page.evaluate(() => ({
+      status: document.querySelector('.cg-state').textContent.trim(),
+      questions: document.querySelectorAll('.cg-msg-user').length,
+      answers: document.querySelectorAll('.cg-msg-assistant').length,
+    }))
+    assert(shown.status === 'Typed', `the panel is on "${shown.status}", not the typed screen`)
+    assert(shown.questions === 1 && shown.answers === 1, `${shown.questions} questions and ${shown.answers} answers are shown for one question`)
+    assert(sent.every((body) => body.question === sent[0].question), 'a different question was sent')
+    await context.close()
+  },
+}
+
+const ANSWER = 'He is a Senior AI Fullstack Engineer at Apex Health.'
+
+/**
+ * The agent's panel with the network and the microphone both stood in for.
+ *
+ * `mic` decides what the stand-in speech recognition does when started: 'allow'
+ * starts listening, 'deny' refuses at once, the way a blocked permission does.
+ * `window.__mic.refuse()` refuses later, for a prompt answered late. The real
+ * one cannot be used: a headless browser has no microphone to offer or refuse.
+ */
+async function agentPage({ mic, delay = 0 }) {
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type' }
+  const context = await browser.newContext(DESKTOP)
+  const page = await context.newPage()
+  const sent = []
+  await page.addInitScript((mode) => {
+    const state = { starts: 0, live: null, refuse: () => state.live?.fail() }
+    class Recognition {
+      start() {
+        state.starts++
+        state.live = this
+        if (mode === 'deny') setTimeout(() => this.fail(), 30)
+        else setTimeout(() => this.onstart?.(), 10)
+      }
+      fail() {
+        this.onerror?.({ error: 'not-allowed' })
+        this.onend?.()
+      }
+      stop() {
+        this.onend?.()
+      }
+      abort() {
+        this.onend?.()
+      }
+    }
+    window.__mic = state
+    window.SpeechRecognition = Recognition
+    window.webkitSpeechRecognition = Recognition
+  }, mic)
+  await page.route('**/concierge-turn', async (route) => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
+    sent.push(JSON.parse(route.request().postData()))
+    if (delay) await new Promise((done) => setTimeout(done, delay))
+    const frames = ANSWER.match(/\S+\s*/g)
+      .map((token) => `data: ${JSON.stringify(token)}\n\n`)
+      .join('')
+    return route.fulfill({
+      status: 200,
+      headers: { ...cors, 'content-type': 'text/event-stream' },
+      body: frames + 'data: [DONE]\n\n',
+    })
+  })
+  await page.goto(origin + '/#interview', { waitUntil: 'load' })
+  await page.evaluate(() => document.querySelector('.agent').scrollIntoView({ block: 'center', behavior: 'instant' }))
+  // The agent is the one island on the page; it hydrates when it comes into view.
+  await page.waitForFunction(() => document.querySelector('astro-island:not([ssr])') !== null)
+  return { context, page, sent }
 }
 
 let failed = 0

@@ -3,9 +3,11 @@
 **Date:** 2026-08-01
 **Supersedes:** `archive/2026-07-18-planemode-design.md`
 **Depends on:** `2026-08-01-platform-design.md` — less than any other project, deliberately
-**One-liner:** A PWA that runs a small LLM entirely in the browser via WebGPU — chat, translate,
-and summarize with zero server, zero API, zero network. Install it, switch on airplane mode, it
-still works.
+**One-liner:** A PWA that runs a small LLM entirely in the browser via WebGPU — a chat with zero
+server, zero API, zero network. Install it, switch on airplane mode, it still works.
+
+*The one-liner is copied into the voice agent's dossier, so it says what is built. Translate and
+summarize (goal 2 below) are phase 2 and do not exist yet; until they do, they stay out of it.*
 
 ## Why it's notable
 
