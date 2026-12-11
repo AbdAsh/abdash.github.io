@@ -21,6 +21,14 @@ const STATUS: Record<VoiceState, string> = {
 
 type Screen = 'idle' | 'voice' | 'text'
 
+/** Why a voice session ended on the typed screen, said to the visitor. */
+const WHY_TYPED = {
+  blocked:
+    'The microphone is blocked for this site, so this carries on in writing. Allow it in your browser if you would rather talk.',
+  missing: 'No microphone was found, so this carries on in writing.',
+  unavailable: 'Speech recognition is not responding in this browser, so this carries on in writing.',
+} as const
+
 /**
  * The voice agent's panel.
  *
@@ -48,8 +56,24 @@ export default function Concierge() {
   const loopRef = useRef<VoiceLoop | null>(null)
   const historyRef = useRef<Turn[]>([])
   historyRef.current = messages
+  /**
+   * Adds turns to the conversation during a voice session.
+   *
+   * The ref is brought up to date here and not on the next render, because a
+   * question can follow an answer within the same tick (an answer cut short by
+   * a typed question) and has to be sent with that answer in its history.
+   */
+  const append = useCallback((...turns: Turn[]) => {
+    if (turns.length === 0) return
+    historyRef.current = [...historyRef.current, ...turns]
+    setMessages(historyRef.current)
+  }, [])
   const partialRef = useRef('')
   partialRef.current = partial
+  /** What the typed screen is showing of an answer that has not finished arriving. */
+  const typedPartialRef = useRef('')
+  /** The request for the answer in flight on the voice screen, so it can be dropped. */
+  const requestRef = useRef<AbortController | null>(null)
 
   // Feature detection has to wait for the client; on the server there is no
   // window, and rendering "unsupported" into the static HTML would be wrong for
@@ -59,6 +83,9 @@ export default function Concierge() {
   const endVoice = useCallback(() => {
     loopRef.current?.stop()
     loopRef.current = null
+    // Nobody is waiting for that answer any more; stop reading it.
+    requestRef.current?.abort()
+    requestRef.current = null
     setInterim('')
     setPartial('')
     setState('idle')
@@ -69,29 +96,39 @@ export default function Concierge() {
   useEffect(() => () => endVoice(), [endVoice])
 
   /**
-   * The browser refused the microphone.
+   * Listening is not going to work here: the browser refused the microphone,
+   * there is no microphone, or recognition keeps failing.
    *
-   * The loop stops itself when that happens, and with it the voice screen is
-   * dead: its form and its prepared questions talk to a loop that no longer
-   * listens or answers, and an answer that was on its way is dropped. So the
-   * panel moves to the typed screen, where everything works, and takes an
-   * unanswered question along to be asked there.
+   * A voice screen that cannot hear is worse than no voice screen. After a
+   * refusal the loop stops itself, so the form and the prepared questions there
+   * talk to something that no longer answers; after the other two it does not
+   * stop, and restarts recognition for as long as the panel is open while saying
+   * "Listening". So the panel moves to the typed screen, where everything works,
+   * says why, and takes an unanswered question along to be asked there.
    */
-  const micRefused = useCallback(() => {
-    const last = historyRef.current.at(-1)
-    const unanswered = last?.role === 'user' ? last.content : undefined
-    endVoice()
-    // The typed screen adds the question back when it asks it.
-    if (unanswered) setMessages((prev) => (prev.at(-1)?.role === 'user' ? prev.slice(0, -1) : prev))
-    setPending(unanswered)
-    setError(
-      'The microphone is blocked for this site, so this carries on in writing. Allow it in your browser if you would rather talk.',
-    )
-    setScreen('text')
-  }, [endVoice])
+  const leaveVoice = useCallback(
+    (why: keyof typeof WHY_TYPED) => {
+      const last = historyRef.current.at(-1)
+      const unanswered = last?.role === 'user' ? last.content : undefined
+      endVoice()
+      // The typed screen adds the question back when it asks it.
+      if (unanswered) setMessages((prev) => (prev.at(-1)?.role === 'user' ? prev.slice(0, -1) : prev))
+      setPending(unanswered)
+      setError(WHY_TYPED[why])
+      setScreen('text')
+    },
+    [endVoice],
+  )
 
   const startVoice = useCallback(
     () => {
+      // Coming from the typed screen with an answer still arriving: keep what has
+      // arrived, as `toTyping` keeps what was being spoken. The typed screen is
+      // about to go, and its request with it.
+      const typed = typedPartialRef.current.trim()
+      typedPartialRef.current = ''
+      if (typed) setMessages((prev) => [...prev, { role: 'assistant', content: typed }])
+
       setError(null)
       // A question handed to the typed screen earlier has been asked; without
       // this it would be asked again on the way back from voice.
@@ -100,19 +137,43 @@ export default function Concierge() {
       setRemainingMs(SESSION_MS)
 
       let answer = ''
+      /** Recognition errors in a row, with nothing heard in between. */
+      let failures = 0
       const loop = createVoiceLoop({
         ask: (question) => {
+          // A question typed or chosen over an answer interrupts it, and the loop
+          // goes straight on to the new one. It never passes through "listening",
+          // which is where an answer is added to the transcript, so the answer
+          // that was cut short is added here. Without this it was lost: missing
+          // from the transcript and from the history the model is sent, while its
+          // text sat on screen as if it were the reply to the new question.
+          const cutShort = answer.trim()
           answer = ''
+          if (cutShort) append({ role: 'assistant', content: cutShort })
+          const history = historyRef.current
+
           setInterim('')
-          setMessages((prev) => [...prev, { role: 'user', content: question }])
-          return askConcierge(question, historyRef.current)
+          setPartial('')
+          setError(null)
+          append({ role: 'user', content: question })
+
+          requestRef.current?.abort()
+          const request = new AbortController()
+          requestRef.current = request
+          return askConcierge(question, history, { signal: request.signal })
         },
         onAnswerToken: (token) => {
           answer += token
           setPartial(answer)
         },
         onError: (e) => {
-          if (e instanceof Error && /not-allowed/.test(e.message)) return micRefused()
+          const code = e instanceof Error ? /^speech recognition: (.+)$/.exec(e.message)?.[1] : undefined
+          if (code === 'not-allowed' || code === 'service-not-allowed') return leaveVoice('blocked')
+          if (code === 'audio-capture') return leaveVoice('missing')
+          // The loop restarts recognition after any other error, at once and
+          // without limit. One is a hiccup. Three with nothing heard in between
+          // is a browser where recognition does not work.
+          if (code && ++failures >= 3) return leaveVoice('unavailable')
           setError(
             e instanceof ConciergeError
               ? e.friendly
@@ -128,12 +189,13 @@ export default function Concierge() {
           const done = answer.trim()
           answer = ''
           setPartial('')
-          setMessages((prev) =>
-            prev.at(-1)?.content === done ? prev : [...prev, { role: 'assistant', content: done }],
-          )
+          if (historyRef.current.at(-1)?.content !== done) append({ role: 'assistant', content: done })
         }
       })
-      loop.onTranscript((text, final) => setInterim(final ? '' : text))
+      loop.onTranscript((text, final) => {
+        failures = 0
+        setInterim(final ? '' : text)
+      })
 
       loopRef.current = loop
       try {
@@ -144,7 +206,7 @@ export default function Concierge() {
         setScreen('text')
       }
     },
-    [micRefused],
+    [append, leaveVoice],
   )
 
   /**
@@ -177,6 +239,7 @@ export default function Concierge() {
   /** Back to the start. The pending question goes too, or the next session would ask it again. */
   const end = () => {
     endVoice()
+    typedPartialRef.current = ''
     setScreen('idle')
     setMessages([])
     setPending(undefined)
@@ -264,6 +327,10 @@ export default function Concierge() {
           suggestions={suggestions}
           autoFocus
           initialQuestion={pending}
+          onQuestion={() => setError(null)}
+          onPartial={(text) => {
+            typedPartialRef.current = text
+          }}
         />
       )}
 

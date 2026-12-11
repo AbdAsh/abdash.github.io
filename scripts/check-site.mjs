@@ -447,6 +447,70 @@ const checks = {
     await page.locator('.cg-input').fill('What does he do?')
     await page.locator('.cg-form button').click()
     await page.waitForFunction((text) => document.querySelector('.cg-msg-assistant')?.textContent.includes(text), ANSWER)
+    assert((await page.locator('.cg-alert').count()) === 0, 'the notice about the microphone is still up after the next question')
+    await context.close()
+  },
+
+  async 'with no microphone, or recognition that keeps failing, voice ends in typing instead of restarting for ever'() {
+    for (const [mic, notice] of [
+      ['none', /no microphone/i],
+      ['flaky', /not responding/i],
+    ]) {
+      const { context, page } = await agentPage({ mic })
+      await page.locator('.cg-start').click()
+      await page.waitForFunction(() => document.querySelector('.cg-state').textContent.trim() === 'Typed')
+      const said = await page.locator('.cg-alert').first().innerText()
+      assert(notice.test(said), `${mic}: the notice says "${said}"`)
+      const starts = await page.evaluate(() => window.__mic.starts)
+      await page.waitForTimeout(300)
+      const later = await page.evaluate(() => window.__mic.starts)
+      assert(later === starts && starts <= 4, `${mic}: recognition was started ${starts} times and then ${later - starts} more`)
+      await page.locator('.cg-input').fill('What does he do?')
+      await page.locator('.cg-form button').click()
+      await page.waitForFunction((text) => document.querySelector('.cg-msg-assistant')?.textContent.includes(text), ANSWER)
+      await context.close()
+    }
+  },
+
+  async 'a question typed over a spoken answer keeps that answer, on screen and in what the model is sent'() {
+    const { context, page, sent } = await agentPage({ mic: 'allow' })
+    await page.locator('.cg-start').click()
+    await page.waitForFunction(() => window.__mic.starts === 1)
+    await page.locator('.cg-input').fill('What does he do?')
+    await page.locator('.cg-form button').click()
+    // The stand-in voice never finishes a sentence, so the answer is still being spoken.
+    await page.waitForFunction(() => document.querySelector('.cg-state').textContent.trim() === 'Speaking')
+    await page.locator('.cg-input').fill('And before that?')
+    await page.locator('.cg-form button').click()
+    await page.waitForFunction(() => document.querySelectorAll('.cg-msg-assistant').length === 2)
+    await page.waitForFunction(() => document.querySelector('.cg-state').textContent.trim() === 'Speaking')
+
+    const shown = await page.evaluate(() =>
+      [...document.querySelectorAll('.cg-msg')].map((m) => (m.classList.contains('cg-msg-user') ? 'visitor' : 'agent')),
+    )
+    assert(shown.join(' ') === 'visitor agent visitor agent', `the transcript reads: ${shown.join(', ')}`)
+    assert(sent.length === 2, `${sent.length} requests for two questions`)
+    const history = sent[1].history.map((turn) => `${turn.role}: ${turn.content}`)
+    assert(
+      history.length === 2 && history[0] === 'user: What does he do?' && history[1] === `assistant: ${ANSWER}`,
+      `the second question was sent with this history: ${JSON.stringify(history)}`,
+    )
+    await context.close()
+  },
+
+  async 'an answer still arriving when the visitor switches to voice is kept'() {
+    const { context, page } = await agentPage({ mic: 'allow', stallAfter: 4 })
+    await page.locator('.cg-input').fill('What does he do?')
+    await page.locator('.cg-form button').click()
+    await page.waitForFunction(() => document.querySelector('.cg-msg-assistant')?.textContent.includes('He is a Senior'))
+    await page.locator('.cg-actions button', { hasText: 'Switch to voice' }).click()
+    await page.waitForFunction(() => window.__mic.starts === 1)
+    const kept = await page.evaluate(() => ({
+      answers: [...document.querySelectorAll('.cg-msg-assistant')].map((m) => m.textContent),
+      dropped: window.__net.aborted,
+    }))
+    assert(kept.answers.length === 1 && kept.answers[0].includes('He is a Senior'), `on the voice screen the answers are: ${JSON.stringify(kept.answers)}`)
+    assert(kept.dropped === true, 'the request nobody is reading was not dropped')
     await context.close()
   },
 
@@ -475,29 +539,40 @@ const checks = {
 const ANSWER = 'He is a Senior AI Fullstack Engineer at Apex Health.'
 
 /**
- * The agent's panel with the network and the microphone both stood in for.
+ * The agent's panel with the network, the microphone and the voice all stood in for.
  *
  * `mic` decides what the stand-in speech recognition does when started: 'allow'
- * starts listening, 'deny' refuses at once, the way a blocked permission does.
- * `window.__mic.refuse()` refuses later, for a prompt answered late. The real
- * one cannot be used: a headless browser has no microphone to offer or refuse.
+ * starts listening, 'deny' refuses at once, the way a blocked permission does,
+ * 'none' reports that there is no microphone, and 'flaky' fails with a network
+ * error every time. `window.__mic.refuse()` refuses later, for a prompt answered
+ * late. The real one cannot be used: a headless browser has no microphone to
+ * offer or refuse.
+ *
+ * The stand-in voice never finishes a sentence by itself, so an answer stays
+ * "being spoken" until something interrupts it.
+ *
+ * `stallAfter` swaps the network stand-in for one inside the page that sends the
+ * answer a word at a time and stops after that many words, which is the only way
+ * to be in the middle of an answer for as long as a check needs.
  */
-async function agentPage({ mic, delay = 0 }) {
+async function agentPage({ mic, delay = 0, stallAfter = null }) {
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type' }
   const context = await browser.newContext(DESKTOP)
   const page = await context.newPage()
   const sent = []
-  await page.addInitScript((mode) => {
+  await page.addInitScript(
+    ({ mode, answer, stallAfter }) => {
     const state = { starts: 0, live: null, refuse: () => state.live?.fail() }
+    const failure = { deny: 'not-allowed', none: 'audio-capture', flaky: 'network' }[mode]
     class Recognition {
       start() {
         state.starts++
         state.live = this
-        if (mode === 'deny') setTimeout(() => this.fail(), 30)
+        if (failure) setTimeout(() => this.fail(failure), 30)
         else setTimeout(() => this.onstart?.(), 10)
       }
-      fail() {
-        this.onerror?.({ error: 'not-allowed' })
+      fail(error = 'not-allowed') {
+        this.onerror?.({ error })
         this.onend?.()
       }
       stop() {
@@ -510,7 +585,48 @@ async function agentPage({ mic, delay = 0 }) {
     window.__mic = state
     window.SpeechRecognition = Recognition
     window.webkitSpeechRecognition = Recognition
-  }, mic)
+
+    const speaking = []
+    window.SpeechSynthesisUtterance = class {
+      constructor(text) {
+        this.text = text
+      }
+    }
+    const voice = {
+      speak: (utterance) => speaking.push(utterance),
+      // A cancelled utterance fires onerror, as in a real browser.
+      cancel: () => speaking.splice(0).forEach((utterance) => utterance.onerror?.({ error: 'canceled' })),
+      getVoices: () => [],
+      pause() {},
+      resume() {},
+      addEventListener() {},
+      removeEventListener() {},
+    }
+    Object.defineProperty(window, 'speechSynthesis', { configurable: true, get: () => voice })
+
+    if (stallAfter !== null) {
+      const real = window.fetch.bind(window)
+      const net = { sent: [], aborted: false }
+      window.__net = net
+      window.fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : input.url
+        if (!url.endsWith('/concierge-turn')) return real(input, init)
+        net.sent.push(JSON.parse(init.body))
+        init.signal?.addEventListener('abort', () => (net.aborted = true))
+        const words = answer.match(/\S+\s*/g)
+        const encoder = new TextEncoder()
+        const body = new ReadableStream({
+          start(controller) {
+            for (const word of words.slice(0, stallAfter)) controller.enqueue(encoder.encode(`data: ${JSON.stringify(word)}\n\n`))
+            // And then nothing: the rest of the answer never comes.
+          },
+        })
+        return Promise.resolve(new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } }))
+      }
+    }
+    },
+    { mode: mic, answer: ANSWER, stallAfter },
+  )
   await page.route('**/concierge-turn', async (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
     sent.push(JSON.parse(route.request().postData()))
