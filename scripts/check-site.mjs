@@ -539,6 +539,24 @@ const checks = {
     await context.close()
   },
 
+  async 'a question the visitor stopped is not asked again when the microphone then fails'() {
+    const { context, page, sent } = await agentPage({ mic: 'allow', delay: 1500 })
+    await page.locator('.cg-start').click()
+    await page.waitForFunction(() => window.__mic.starts === 1)
+    await page.locator('.cg-input').fill('What does he do?')
+    await page.locator('.cg-form button').click()
+    await agentState(page, 'Thinking')
+    await page.getByRole('button', { name: 'Stop', exact: true }).click()
+    await agentState(page, 'Listening')
+
+    await page.evaluate(() => window.__mic.refuse())
+    await agentState(page, 'Typed')
+    await page.waitForTimeout(2500)
+    const asked = await page.locator('.cg-msg-user').count()
+    assert(sent.length === 1 && asked === 1, `the stopped question was sent ${sent.length} times and shows ${asked} times`)
+    await context.close()
+  },
+
   async 'Safari is given the typed conversation, and the note says where speech is made'() {
     // Safari has a recogniser of its own kind; the voice loop was built for Chromium's.
     {

@@ -147,7 +147,9 @@ export default function Concierge() {
   const leaveVoice = useCallback(
     (why: keyof typeof WHY_TYPED) => {
       const last = historyRef.current.at(-1)
-      const unanswered = last?.role === 'user' ? last.content : undefined
+      // Only a question still waiting for its answer. One the visitor stopped
+      // has had its request dropped, and is not theirs to have asked again.
+      const unanswered = requestRef.current && last?.role === 'user' ? last.content : undefined
       endVoice()
       // The typed screen adds the question back when it asks it.
       if (unanswered) setMessages((prev) => (prev.at(-1)?.role === 'user' ? prev.slice(0, -1) : prev))

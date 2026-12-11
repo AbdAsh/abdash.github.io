@@ -148,24 +148,30 @@ const MAX_CHUNK_CHARS = 180
 const SENTENCE_ENDINGS = '.!?…'
 
 /**
- * How long after the synthesiser goes quiet its words can still come back from
- * the recogniser. Measured: the final for the last sentence arrived 200 to
- * 500 ms after the sentence ended.
+ * How long before a phrase's first words reach the loop its sound may have
+ * begun. A phrase can hold nothing the loop had finished saying before that.
+ * Measured: the first result for a sentence came 0.3 to 1.4 s after it started,
+ * on a fast connection. This allows a second more for a slow one.
  */
-const OWN_VOICE_TAIL_MS = 2500
-/** How long after a turn closes the recogniser may still be finishing it. */
-const QUESTION_TAIL_MS = 3000
+const ECHO_LAG_MS = 2500
+/** Lines this old are of no use to any phrase that could still be open. */
+const SCRIPT_KEEP_MS = 60_000
 
 /** In `freshSpeech`: a letter that does not match costs what two that do earn. */
 const MISMATCH_COST = 2
 /** …and at most this share of an opening may be mismatched for it to count as the loop's own. */
 const OWN_TOLERANCE = 0.3
-/** A shorter opening than this matches something the loop said by accident ("and", "he is"). */
+/** A shorter opening than this, with more after it, matches something the loop
+ *  said by accident ("and", "he is"), unless it opens one of its sentences. */
 const MIN_OWN_OPENING = 8
-/** After the loop's own words, this many letters in two words or more are a visitor.
- *  Fewer is a word the recogniser got wrong. */
+/** This many letters from the start, an opening may be out by one letter at most. */
+const OWN_HEAD = 8
+/** An edit count no alignment comes back from. */
+const NEVER = 1_000_000_000
+/** After the loop's own words, two words with this many letters between them
+ *  are a visitor, as are any three. Less is a word the recogniser got wrong. */
 const MIN_NEW_LETTERS = 10
-/** A single word interrupts if it is at least this long ("stop", "wait"); "uh" does not. */
+/** With none of the loop's words before them, two words this long between them are ("uh oh" is). */
 const MIN_WORD_LETTERS = 4
 
 /** A turn that is only this is a request to be quiet, not a question. */
@@ -228,15 +234,23 @@ export function takeChunk(buffer: string): { text: string; rest: string } | null
   return null
 }
 
+/** Something the recogniser may report that the visitor did not just say. */
+export interface KnownLine {
+  text: string
+  /** A sentence the synthesiser spoke, as against visitor words already dealt with. */
+  spoken: boolean
+}
+
 /**
  * What in `heard` is not the loop's own words coming back.
  *
- * `known` is what the recogniser may report that the visitor did not just say:
- * the question the loop is already answering, then every sentence it has handed
- * to the synthesiser. The microphone picks the synthesiser up, and the
- * recogniser transcribes it well (finals at 0.93 to 0.97 confidence when
- * measured), so a confidence floor cannot tell the two apart. What can is that
- * the loop knows what it said.
+ * `known` is what the recogniser may report that the visitor did not just say,
+ * in the order it happened: the sentences handed to the synthesiser, and visitor
+ * words the loop has already dealt with (the question it is answering). A plain
+ * string in the list is a spoken sentence. The microphone picks the synthesiser
+ * up, and the recogniser transcribes it well (finals at 0.93 to 0.97 confidence
+ * when measured), so a confidence floor cannot tell the two apart. What can is
+ * that the loop knows what it said.
  *
  * The loop's words come first in a phrase and a visitor's after them, because
  * the synthesiser stops when it is interrupted. So this takes off the front of
@@ -247,13 +261,29 @@ export function takeChunk(buffer: string): { text: string; rest: string } | null
  * `echoed` says whether any of `heard` was the loop's own. When it is, a single
  * leftover word is more likely a mishearing than a visitor; the caller decides.
  */
-export function freshSpeech(heard: string, known: string): { text: string; echoed: boolean } {
+export function freshSpeech(
+  heard: string,
+  known: string | ReadonlyArray<string | KnownLine>,
+): { text: string; echoed: boolean } {
   let words = heard.trim().split(/\s+/).filter(Boolean)
-  const text = letters(known)
-  let echoed = false
 
+  /** Where each spoken sentence begins, counted in letters. */
+  const sentenceStarts = new Set<number>()
+  let text = ''
+  if (typeof known === 'string') text = letters(known)
+  else {
+    for (const line of known) {
+      const spoken = typeof line === 'string' || line.spoken
+      const lineLetters = letters(typeof line === 'string' ? line : line.text)
+      if (!lineLetters) continue
+      if (spoken) sentenceStarts.add(text.length)
+      text += lineLetters
+    }
+  }
+
+  let echoed = false
   while (text && words.length > 0) {
-    const own = ownOpening(words, text)
+    const own = ownOpening(words, text, sentenceStarts)
     if (own === 0) break
     echoed = true
     words = words.slice(own)
@@ -265,9 +295,12 @@ export function freshSpeech(heard: string, known: string): { text: string; echoe
  * How many of the leading `words` read as one stretch of `text`.
  *
  * The comparison is by letters, ignoring spacing, and allows for what a
- * recogniser does to speech: a wrong word, or a word cut off.
+ * recogniser does to speech: a wrong word, or a word cut off. It does not allow
+ * for a wrong start. "What is his latest project" is a visitor leading into
+ * words the answer used, not a mishearing of "…agents. His latest project", and
+ * most follow-up questions are of that kind.
  */
-function ownOpening(words: string[], text: string): number {
+function ownOpening(words: string[], text: string, sentenceStarts: ReadonlySet<number>): number {
   /** Where each word ends, counted in letters from the start. */
   const ends: number[] = []
   let pattern = ''
@@ -277,43 +310,68 @@ function ownOpening(words: string[], text: string): number {
   }
   if (!pattern) return 0
 
+  // The first word has to be the loop's, give or take a letter if it is long
+  // enough to tell ("this" for "his"), and the first few letters after it close
+  // to: "is he a senior engineer" opens with a word of "he is a senior
+  // engineer" and is not it.
+  const firstWord = ends.find((end) => end > 0) ?? 0
+  const firstWordEdits = firstWord < 4 ? 0 : Math.max(1, Math.floor(firstWord * OWN_TOLERANCE))
+  const headEdits = Math.max(1, firstWordEdits)
+
   // Approximate matching by dynamic programming (Sellers). After row i,
   // `row[j]` is the fewest edits that turn the first i letters heard into some
   // stretch of `text` ending at j; the stretch may begin anywhere. The opening
   // kept is the one whose matched letters most outweigh its edits.
   const rows = Math.min(pattern.length, Math.ceil(text.length * (1 + OWN_TOLERANCE)) + 16)
-  let above = new Uint16Array(text.length + 1)
-  let row = new Uint16Array(text.length + 1)
+  let above = new Int32Array(text.length + 1)
+  let row = new Int32Array(text.length + 1)
+  /** For each length of opening: the fewest edits it takes, and whether it
+   *  can be matched letter for letter from where a spoken sentence starts. */
+  const editsAt = new Int32Array(rows + 1)
+  const opensSentenceAt = new Uint8Array(rows + 1)
   let own = 0
-  let ownEdits = 0
   let ownScore = 0
   for (let i = 1; i <= rows; i++) {
-    row[0] = i
-    let fewest = i
+    const allowed = i <= firstWord ? firstWordEdits : i <= OWN_HEAD ? headEdits : NEVER
+    row[0] = i > allowed ? NEVER : i
+    let fewest = row[0]
+    let opensSentence = false
     const ch = pattern.charCodeAt(i - 1)
     for (let j = 1; j <= text.length; j++) {
-      const edits = Math.min(above[j - 1] + (ch === text.charCodeAt(j - 1) ? 0 : 1), above[j] + 1, row[j - 1] + 1)
+      let edits = Math.min(above[j - 1] + (ch === text.charCodeAt(j - 1) ? 0 : 1), above[j] + 1, row[j - 1] + 1)
+      if (edits > allowed) edits = NEVER
       row[j] = edits
       if (edits < fewest) fewest = edits
+      if (edits === 0 && sentenceStarts.has(j - i)) opensSentence = true
     }
+    if (fewest >= NEVER) break
+    editsAt[i] = fewest
+    opensSentenceAt[i] = opensSentence ? 1 : 0
+    // On a tie the shorter opening wins: the longer one got there by spending
+    // edits on the words after it, which is how a visitor's words get taken.
     const score = i - MISMATCH_COST * fewest
-    if (score > 0 && score >= ownScore) {
+    if (score > ownScore) {
       own = i
-      ownEdits = fewest
       ownScore = score
     }
     ;[above, row] = [row, above]
   }
 
+  // A word is the loop's own only if all of it is inside the opening, so the
+  // opening is judged where its last whole word ends: the best match can run on
+  // into the next word by chance ("wo" of "work" for "do").
+  const firstNew = ends.findIndex((end) => end > own)
+  const wholeWords = firstNew === -1 ? words.length : firstNew
+  const length = wholeWords === 0 ? 0 : ends[wholeWords - 1]
+  if (length === 0) return 0
+
   // A handful of letters has to match exactly: with one edit allowed, "hey"
   // would pass for "he".
-  if (ownEdits > (own < 5 ? 0 : Math.floor(own * OWN_TOLERANCE))) return 0
-
-  // A word is the loop's own only if all of it is inside the opening.
-  const firstNew = ends.findIndex((end) => end > own)
-  if (firstNew === -1) return words.length
-  // A short opening with more after it matches by accident ("and", "he is").
-  return own < MIN_OWN_OPENING ? 0 : firstNew
+  if (editsAt[length] > (length < 5 ? 0 : Math.floor(length * OWN_TOLERANCE))) return 0
+  // A few words with more after them match by accident ("and", "he is"), unless
+  // they are, letter for letter, how one of the loop's sentences begins.
+  if (firstNew !== -1 && length < MIN_OWN_OPENING && !(editsAt[length] === 0 && opensSentenceAt[length] === 1)) return 0
+  return wholeWords
 }
 
 /* ── the loop ───────────────────────────────────────────────────────────── */
@@ -354,18 +412,16 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
   let utteranceInFlight = false
   let streamComplete = false
 
-  // What the recogniser may report that the visitor did not just say.
-  /** The question being answered. The recogniser can still be finishing it. */
-  let asked = ''
-  let askedAt = 0
-  /** Every sentence handed to the synthesiser for this answer. */
-  let said = ''
-  /** The answer before this one, while the last of it may still be on its way back. */
-  let saidBefore = ''
-  /** When the synthesiser last went quiet. */
-  let quietAt = 0
-  /** An interim result has arrived that no final has closed yet. */
-  let phraseOpen = false
+  /**
+   * What the recogniser may report that the visitor did not just say, in order:
+   * each sentence handed to the synthesiser, with when it stopped being heard,
+   * and visitor words already dealt with (the question being answered, or words
+   * a typed question replaced), which it may still be finishing.
+   */
+  let script: Array<KnownLine & { until: number | null }> = []
+  /** When the phrase the recogniser is in the middle of produced its first
+   *  words. Null between phrases. */
+  let phraseOpenedAt: number | null = null
 
   // The recognition session.
   let sessionStartedAt = 0
@@ -453,7 +509,7 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
 
   function handleEnd(): void {
     if (!active) return
-    phraseOpen = false
+    phraseOpenedAt = null
 
     // NOT end-of-turn. Chromium ends the session on its own schedule; the
     // response is to open a new one and keep listening. End-of-turn is the
@@ -495,25 +551,36 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
     opts.onError?.(new RecognitionError(code, true))
   }
 
-  /** Can the recogniser still be reporting the loop's own speech? */
-  function ownVoiceMayStillArrive(): boolean {
-    return phraseOpen || Date.now() - quietAt < OWN_VOICE_TAIL_MS
+  function remember(text: string, spoken: boolean): { until: number | null } {
+    const now = Date.now()
+    script = script.filter((line) => line.until === null || line.until > now - SCRIPT_KEEP_MS)
+    const line = { text, spoken, until: spoken ? null : now }
+    script.push(line)
+    return line
   }
 
-  /** The question being answered, for as long as the recogniser may still be reporting it. */
-  function stillBeingFinished(): string {
-    return Date.now() - askedAt < QUESTION_TAIL_MS ? asked : ''
-  }
-
-  /** What a result may contain that the visitor did not just say, in the order it was heard. */
-  function known(): string {
-    if (!ownVoiceMayStillArrive()) saidBefore = ''
-    return `${saidBefore} ${stillBeingFinished()} ${said}`
+  /** The synthesiser has been cut off: nothing in the script is audible any more. */
+  function hush(): void {
+    const now = Date.now()
+    for (const line of script) line.until ??= now
   }
 
   /**
-   * The part of a result firm enough to act on while answering, and whether the
-   * browser vouches for it.
+   * What the phrase now open can contain that is not the visitor.
+   *
+   * A phrase holds sound from a little before its first words arrived, and
+   * nothing older. So a follow-up that begins a second or two after the answer
+   * is compared with nothing at all, however much of the answer it mentions;
+   * the last of the loop's own voice, arriving after it has gone quiet, is in a
+   * phrase that opened while it was speaking.
+   */
+  function known(): KnownLine[] {
+    const since = (phraseOpenedAt ?? Date.now()) - ECHO_LAG_MS
+    return script.filter((line) => line.until === null || line.until >= since)
+  }
+
+  /**
+   * The part of a result firm enough to act on while answering.
    *
    * Chromium reports interim text in two pieces: an opening it has stopped
    * revising, and a tail it has not. The tail arrives sooner, but it is a guess,
@@ -521,31 +588,33 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
    * So only the settled opening counts. A single word never gets one (Chrome
    * sends it as a tail, then as a final), so it interrupts on its final.
    */
-  function settled(e: RecognitionEvent, text: string): { text: string; sure: boolean } | null {
-    if (e.isFinal) return { text, sure: e.confidence >= settledFloor }
+  function settled(e: RecognitionEvent, text: string): string | null {
+    if (e.isFinal) return text
 
     const parts = e.parts ?? [{ transcript: e.transcript, confidence: e.confidence }]
-    // A browser that does not say how settled the text is reports 0 throughout.
-    // Its content is all there is to go on, so more of it is asked for.
-    if (parts.every((part) => part.confidence === 0)) return { text, sure: false }
+    // A browser that does not say how settled the text is reports 0 throughout,
+    // and its content is all there is to go on.
+    if (parts.every((part) => part.confidence === 0)) return text
 
     let opening = ''
     for (const part of parts) {
       if (part.confidence < settledFloor) break
       opening += part.transcript
     }
-    opening = opening.trim()
-    return opening ? { text: opening, sure: true } : null
+    return opening.trim() || null
   }
 
   /** Is what is left, once the loop's own words are taken out, a person speaking? */
-  function isNewSpeech(fresh: { text: string; echoed: boolean }, sure: boolean): boolean {
+  function isNewSpeech(fresh: { text: string; echoed: boolean }): boolean {
     if (!fresh.text) return false
+    // "Stop" means stop, on its own or after the loop's own words.
+    if (ONLY_AN_INTERRUPTION.test(normalise(fresh.text))) return true
+    // Any other single word waits for a second: it could as well be the first
+    // word of the loop's own sentence, misheard.
     const words = fresh.text.split(' ').length
     const size = letters(fresh.text).length
-    if (fresh.echoed) return words >= 2 && size >= MIN_NEW_LETTERS
-    if (size < MIN_WORD_LETTERS) return false
-    return words >= 2 || sure
+    if (!fresh.echoed) return words >= 2 && size >= MIN_WORD_LETTERS
+    return words >= 3 || (words === 2 && size >= MIN_NEW_LETTERS)
   }
 
   function handleResult(e: RecognitionEvent): void {
@@ -555,50 +624,59 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
 
     const text = e.transcript.trim()
     if (text) {
+      phraseOpenedAt ??= Date.now()
       if (state === 'thinking' || state === 'speaking') hearWhileAnswering(e, text)
       else if (state === 'listening') hearWhileListening(e, text)
     }
-    phraseOpen = !e.isFinal
+    if (e.isFinal) phraseOpenedAt = null
+  }
+
+  /**
+   * Is this the recogniser's last word on a phrase? Chrome on Android marks
+   * every revision of a phrase final and gives it no confidence until the last;
+   * taken at their word, the revisions pile up into one long question.
+   */
+  function isSettledFinal(e: RecognitionEvent): boolean {
+    return e.isFinal && e.confidence > 0
   }
 
   function hearWhileAnswering(e: RecognitionEvent, text: string): void {
     const firm = settled(e, text)
-    if (!firm) return trace(e, 'still changing')
+    if (firm === null) return trace(e, 'still changing')
 
-    const fresh = freshSpeech(firm.text, known())
-    if (!isNewSpeech(fresh, firm.sure)) return trace(e, fresh.text ? 'too little' : 'own voice')
+    const fresh = freshSpeech(firm, known())
+    if (!isNewSpeech(fresh)) return trace(e, fresh.text ? 'too little' : 'own voice')
 
     trace(e, 'interruption', fresh.text)
-    bargeIn(fresh.text, e.isFinal)
+    bargeIn(fresh.text, isSettledFinal(e))
   }
 
   function hearWhileListening(e: RecognitionEvent, text: string): void {
+    const final = isSettledFinal(e)
     let heard = text
 
-    if (ownVoiceMayStillArrive()) {
-      // The answer has ended or been interrupted, and the recogniser has not
-      // finished with it: the final for its last sentence comes after the
-      // sentence does. The same goes for a question whose answer failed at once.
-      const fresh = freshSpeech(text, known())
-      if (fresh.echoed) {
-        if (!isNewSpeech(fresh, true)) {
+    // The answer has ended or been interrupted, and the recogniser may not have
+    // finished with it: the final for its last sentence comes after the
+    // sentence does. The same goes for a question whose answer failed at once.
+    const fresh = freshSpeech(text, known())
+    if (fresh.echoed) {
+      if (!isNewSpeech(fresh)) {
+        if (final && interim) {
           // A final is the recogniser's last word on a phrase. If it holds none
           // of what an interim result showed as the visitor's, that was withdrawn.
-          if (e.isFinal && interim) {
-            interim = ''
-            emitTranscript(false)
-          }
-          return trace(e, 'own voice')
+          interim = ''
+          emitTranscript(false)
+        } else if (currentTranscript()) {
+          // The phrase the visitor is in is still growing, even though this
+          // result adds nothing of theirs. Do not close the turn on its first words.
+          armSilenceTimer()
         }
-        heard = fresh.text
+        return trace(e, 'own voice')
       }
-    } else {
-      asked = ''
-      said = ''
-      saidBefore = ''
+      heard = fresh.text
     }
 
-    if (e.isFinal) {
+    if (final) {
       const key = normalise(heard)
       if (!key || seenFinals.has(key)) {
         // Duplicate delivery of one utterance — common around session restarts.
@@ -607,12 +685,7 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
         return trace(e, 'repeat')
       }
       seenFinals.add(key)
-
-      // Some browsers (Chrome on Android) send a phrase again each time it
-      // grows, final every time. The longer version replaces the shorter.
-      const last = finalParts.at(-1)
-      if (last !== undefined && key.startsWith(`${normalise(last)} `)) finalParts[finalParts.length - 1] = heard
-      else finalParts.push(heard)
+      finalParts.push(heard)
       interim = ''
       emitTranscript(true)
     } else {
@@ -652,13 +725,9 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
     utteranceInFlight = false
     streamComplete = false
 
-    // The last of the previous turn can still be on its way back when this
-    // question was typed over it or followed it closely: the end of the answer,
-    // and the final for a question whose turn closed while it was being said.
-    saidBefore = ownVoiceMayStillArrive() ? `${saidBefore} ${stillBeingFinished()} ${said}` : ''
-    said = ''
-    asked = question
-    askedAt = Date.now()
+    // The recogniser may still be finishing the phrase this question came from:
+    // its final can arrive after the turn has closed.
+    remember(question, false)
 
     setState('thinking')
     void runAnswer(myTurn, question)
@@ -698,7 +767,6 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
   function enqueueSpeech(myTurn: number, text: string): void {
     if (!text || myTurn !== turnId) return
     speechQueue.push(text)
-    said += ` ${text}`
     if (state === 'thinking') setState('speaking')
     pump(myTurn)
   }
@@ -714,9 +782,13 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
     }
 
     utteranceInFlight = true
+    const line = remember(next, true)
     getSynthesis().speak(next, () => {
-      utteranceInFlight = false
+      line.until ??= Date.now()
+      // A sentence that was cut off may report back late, when another answer
+      // is already speaking. That report is about a turn that is over.
       if (myTurn !== turnId || !active) return
+      utteranceInFlight = false
       pump(myTurn)
     })
   }
@@ -725,24 +797,27 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
     speechQueue = []
     utteranceInFlight = false
     streamComplete = false
-    quietAt = Date.now()
     clearTurnBuffer()
     clearSilenceTimer()
     setState('listening')
   }
 
-  /** Abandon the answer in flight, mid-sentence, and listen. */
-  function dropAnswer(): void {
-    turnId += 1 // orphans the in-flight stream and everything it queued
+  /** Cut the answer off: nothing more of it is fetched, queued or spoken. */
+  function silence(): void {
+    turnId += 1 // first, so that a sentence reporting its own cancellation finds the turn over
 
-    getSynthesis().cancel()
     speechQueue = []
     utteranceInFlight = false
     streamComplete = false
-    // What was said stays known: the recogniser goes on reporting the phrase
-    // that was cut into, with the loop's own words at the front of it.
-    quietAt = Date.now()
+    getSynthesis().cancel()
+    // What was said stays in the script: the recogniser goes on reporting the
+    // phrase that was cut into, with the loop's own words at the front of it.
+    hush()
+  }
 
+  /** Abandon the answer in flight, mid-sentence, and listen. */
+  function dropAnswer(): void {
+    silence()
     clearTurnBuffer()
     setState('listening')
   }
@@ -797,10 +872,8 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
     speechQueue = []
     utteranceInFlight = false
     streamComplete = false
-    asked = ''
-    said = ''
-    saidBefore = ''
-    phraseOpen = false
+    script = []
+    phraseOpenedAt = null
     clearTurnBuffer()
     setState('idle')
   }
@@ -808,11 +881,12 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
   function sendText(text: string): void {
     const question = text.trim()
     if (!question || !active) return
-    if (state === 'thinking' || state === 'speaking') {
-      // Typing over a spoken answer is an interruption like any other.
-      getSynthesis().cancel()
-      quietAt = Date.now()
-    }
+    // Words the visitor was in the middle of saying go with the turn this
+    // replaces. The recogniser will still deliver their final.
+    const unfinished = currentTranscript()
+    if (unfinished) remember(unfinished, false)
+    // Typing over a spoken answer is an interruption like any other.
+    if (state === 'thinking' || state === 'speaking') silence()
     startAnswer(question)
   }
 
@@ -959,9 +1033,14 @@ function voiceOnDevice(synth: SpeechSynthesis, lang: string): SpeechSynthesisVoi
   const voices = typeof synth.getVoices === 'function' ? synth.getVoices() : []
   const local = voices.filter((voice) => voice.localService)
   const tag = (voice: SpeechSynthesisVoice) => voice.lang.replace('_', '-')
-  const base = lang.split('-')[0]
+  const sameLanguage = (voice: SpeechSynthesisVoice) => tag(voice).split('-')[0] === lang.split('-')[0]
+  // The visitor's own default first. On a Mac set to a British voice, the first
+  // American one in the list is a novelty voice.
   return (
-    local.find((voice) => tag(voice) === lang) ?? local.find((voice) => tag(voice).split('-')[0] === base) ?? null
+    local.find((voice) => voice.default && sameLanguage(voice)) ??
+    local.find((voice) => tag(voice) === lang) ??
+    local.find(sameLanguage) ??
+    null
   )
 }
 
@@ -984,6 +1063,9 @@ export function createBrowserSynthesis(lang = 'en-US'): SynthesisBackend {
   const synth = browserSynthesis()
   if (!synth) throw new Error('SpeechSynthesis is not available in this browser')
 
+  /** Sentences that have not reported back yet. */
+  const unfinished = new Set<() => void>()
+
   return {
     speak(text, onDone) {
       const utterance = new SpeechSynthesisUtterance(text)
@@ -1000,10 +1082,12 @@ export function createBrowserSynthesis(lang = 'en-US'): SynthesisBackend {
       const finish = () => {
         if (done) return
         done = true
+        unfinished.delete(finish)
         if (startTimer !== null) clearTimeout(startTimer)
         if (endTimer !== null) clearTimeout(endTimer)
         onDone()
       }
+      unfinished.add(finish)
       // The loop waits for every utterance to report back, and a browser's
       // synthesiser does not always: one that never starts, or starts and never
       // ends, would leave the panel on "Speaking" for good.
@@ -1029,6 +1113,9 @@ export function createBrowserSynthesis(lang = 'en-US'): SynthesisBackend {
     },
     cancel() {
       synth.cancel()
+      // Not left to the browser's own report: one that never came would leave a
+      // dropped sentence's clock running, to cut off whatever is speaking later.
+      for (const finish of [...unfinished]) finish()
     },
   }
 }

@@ -111,6 +111,13 @@ class FakeSynthesis implements SynthesisBackend {
     this.pending = []
   }
 
+  /** Hands over the sentences in flight, for a test to report on when it likes. */
+  takePending(): Array<() => void> {
+    const taken = this.pending
+    this.pending = []
+    return taken
+  }
+
   get speaking(): boolean {
     return this.pending.length > 0
   }
@@ -520,6 +527,40 @@ describe('freshSpeech', () => {
     expect(freshSpeech('hey', KNOWN)).toEqual({ text: 'hey', echoed: false })
   })
 
+  it('does not swallow a question that leads into words the answer used', () => {
+    // The loop's own words come first in a phrase. A visitor's lead-in is not
+    // a mishearing of them, however well the rest matches.
+    for (const heard of [
+      'what is his latest project called',
+      'is typescript his main language',
+      'which document tools does he build',
+      'does he work mostly with python',
+    ]) {
+      expect(freshSpeech(heard, KNOWN), heard).toEqual({ text: heard, echoed: false })
+    }
+  })
+
+  it('does not swallow a question that turns the answer’s own statement round', () => {
+    // "He is a senior engineer." "Is he a senior engineer?" A short first word
+    // found somewhere in a sentence is not enough to forgive what follows it.
+    for (const heard of ['is he a senior engineer', 'is his latest project open source']) {
+      expect(freshSpeech(heard, KNOWN), heard).toEqual({ text: heard, echoed: false })
+    }
+  })
+
+  it('still knows its own sentence when the first word is one letter out', () => {
+    expect(freshSpeech('this latest project lets people chat', KNOWN)).toEqual({ text: '', echoed: true })
+    expect(freshSpeech('He works mostly with type script and Python', KNOWN)).toEqual({ text: '', echoed: true })
+  })
+
+  it('takes a few words for its own when they open one of its sentences', () => {
+    const lines = ['He is a senior engineer who builds document tools.', 'His latest project lets people chat.']
+    expect(freshSpeech('he is a stop', lines)).toEqual({ text: 'stop', echoed: true })
+    expect(freshSpeech('his latest is he open to relocating', lines)).toEqual({ text: 'is he open to relocating', echoed: true })
+    // Not when they only turn up somewhere inside one.
+    expect(freshSpeech('a senior what', lines)).toEqual({ text: 'a senior what', echoed: false })
+  })
+
   it('takes everything as new when the loop has said nothing', () => {
     expect(freshSpeech('what does he do', '')).toEqual({ text: 'what does he do', echoed: false })
   })
@@ -555,6 +596,8 @@ describe('the loop against what Chrome really sends', () => {
   it('does not take the end of its own answer, arriving once it is quiet, for a question (recorded)', async () => {
     const h = harness({ tokens: SPOKEN })
     await driveToSpeaking(h, QUESTION)
+    h.synthesis.finish()
+    h.synthesis.finish() // on to the third sentence
 
     h.recognition.emitParts([[' he works mostly with typescript', 0.9], [' and python', 0.01]])
     h.synthesis.finishAll()
@@ -587,6 +630,7 @@ describe('the loop against what Chrome really sends', () => {
   it('lets a visitor talk over it through the speakers, and opens the turn with their words alone (recorded)', async () => {
     const h = harness({ tokens: SPOKEN })
     await driveToSpeaking(h, QUESTION)
+    h.synthesis.finish() // on to the second sentence
     const own = ' his latest project lets people chat with their own documents'
 
     h.recognition.emitParts([[own, 0.9]])
@@ -609,6 +653,7 @@ describe('the loop against what Chrome really sends', () => {
   it('asks nothing when the recogniser withdraws the words that interrupted (recorded)', async () => {
     const h = harness({ tokens: SPOKEN })
     await driveToSpeaking(h, QUESTION)
+    h.synthesis.finish() // on to the second sentence
     const own = ' his latest project lets people chat with their own documents'
 
     h.recognition.emitParts([[own + ' what about the other one', 0.9]])
@@ -767,6 +812,184 @@ describe('the loop against what Chrome really sends', () => {
     expect(h.transcripts.at(-1)).toEqual({ text: 'what does', final: false })
   })
 
+  it('hears a follow-up that mentions what the answer just said, whole and once', async () => {
+    const h = harness({ tokens: SPOKEN })
+    await driveToSpeaking(h, QUESTION)
+    h.synthesis.finish()
+    h.synthesis.finish() // on to the third sentence
+    h.recognition.emitParts([[' he works mostly with typescript', 0.9], [' and python', 0.01]])
+    h.synthesis.finishAll()
+    h.recognition.emitFinal(' he works mostly with typescript and python', 0.95)
+
+    // A second later, as people do. One result every 300 ms, then the final.
+    await vi.advanceTimersByTimeAsync(1000)
+    for (const soFar of [' what', ' what is', ' what is his', ' what is his latest', ' what is his latest project', ' what is his latest project called']) {
+      h.recognition.emitParts([[soFar, 0.01]])
+      await vi.advanceTimersByTimeAsync(300)
+    }
+    h.recognition.emitFinal(' what is his latest project called', 0.95)
+    await vi.advanceTimersByTimeAsync(900)
+
+    expect(h.ask.calls).toEqual([QUESTION, 'what is his latest project called'])
+  })
+
+  it('hears the same follow-up when it starts the moment the answer ends', async () => {
+    const h = harness({ tokens: SPOKEN })
+    await driveToSpeaking(h, QUESTION)
+    h.synthesis.finishAll()
+
+    await vi.advanceTimersByTimeAsync(300)
+    for (const soFar of [' does he', ' does he work mostly', ' does he work mostly with python']) {
+      h.recognition.emitParts([[soFar, 0.9]])
+      await vi.advanceTimersByTimeAsync(300)
+    }
+    h.recognition.emitFinal(' does he work mostly with python', 0.95)
+    await vi.advanceTimersByTimeAsync(900)
+
+    expect(h.ask.calls).toEqual([QUESTION, 'does he work mostly with python'])
+  })
+
+  it('hears a question said over the answer that mentions it, whole and once', async () => {
+    const h = harness({ tokens: SPOKEN })
+    await driveToSpeaking(h, QUESTION)
+
+    // Headphones: nothing of the answer comes back.
+    h.recognition.emitParts([[' what', 0.9], [' is his', 0.01]])
+    expect(h.synthesis.cancels).toBe(0) // one word could as well be its own, misheard
+    h.recognition.emitParts([[' what is', 0.9], [' his latest', 0.01]])
+    expect(h.synthesis.cancels).toBe(1)
+    h.recognition.emitParts([[' what is his latest project', 0.9], [' called', 0.01]])
+    h.recognition.emitFinal(' what is his latest project called', 0.95)
+    await vi.advanceTimersByTimeAsync(900)
+
+    expect(h.ask.calls).toEqual([QUESTION, 'what is his latest project called'])
+  })
+
+  it('does not close a turn on its first words while the phrase is still growing', async () => {
+    const h = harness({ tokens: SPOKEN })
+    await driveToSpeaking(h, QUESTION)
+    h.synthesis.finish()
+    h.synthesis.finish() // on to the third sentence
+    h.recognition.emitParts([[' he works mostly with typescript', 0.9]])
+    h.synthesis.finishAll()
+
+    // The visitor comes in on the tail of the answer, in the same phrase.
+    h.recognition.emitParts([[' he works mostly with typescript and python and what about rust', 0.9]])
+    for (let i = 0; i < 4; i++) {
+      await vi.advanceTimersByTimeAsync(400)
+      // A result that adds nothing of theirs: the recogniser going over its own words again.
+      h.recognition.emitParts([[' he works mostly with typescript and python', 0.9], [' and', 0.01]])
+    }
+    expect(h.ask.calls).toEqual([QUESTION])
+
+    h.recognition.emitFinal(' he works mostly with typescript and python and what about rust for the backend', 0.95)
+    await vi.advanceTimersByTimeAsync(900)
+    expect(h.ask.calls).toEqual([QUESTION, 'and what about rust for the backend'])
+  })
+
+  it('stops for "stop" said over its own voice, and sends nothing (speakers)', async () => {
+    for (const own of [' he is a', ' he is a senior engineer']) {
+      const h = harness({ tokens: SPOKEN })
+      await driveToSpeaking(h, QUESTION)
+
+      h.recognition.emitParts([[own, 0.9], [' stop', 0.01]])
+      expect(h.synthesis.cancels, own).toBe(0)
+      h.recognition.emitFinal(`${own} stop`, 0.95)
+      expect(h.synthesis.cancels, own).toBe(1)
+
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(h.ask.calls, own).toEqual([QUESTION])
+      expect(h.loop.state, own).toBe('listening')
+    }
+  })
+
+  it('asks only the visitor’s part of a phrase that opens with a few of its own words', async () => {
+    const h = harness({ tokens: SPOKEN })
+    await driveToSpeaking(h, QUESTION)
+
+    h.recognition.emitParts([[' he is a is he open to relocating', 0.9], [' abroad', 0.01]])
+    expect(h.loop.state).toBe('listening')
+    h.recognition.emitFinal(' he is a is he open to relocating abroad', 0.95)
+    await vi.advanceTimersByTimeAsync(900)
+
+    expect(h.ask.calls).toEqual([QUESTION, 'is he open to relocating abroad'])
+  })
+
+  it('does not stop when the first word of its own sentence comes back one letter out', async () => {
+    const h = harness({ tokens: ['His latest project lets people chat with their own documents. ', 'He works mostly with Python.'] })
+    // A question with no "this" hiding in it ("at his", "project his").
+    await driveToSpeaking(h, 'tell me about him')
+
+    h.recognition.emitParts([[' this', 0.9], [' latest project', 0.01]])
+    h.recognition.emitParts([[' this latest project', 0.9], [' lets people', 0.01]])
+    h.recognition.emitFinal(' this latest project lets people chat with their own documents', 0.93)
+
+    expect(h.synthesis.cancels).toBe(0)
+    expect(h.loop.state).toBe('speaking')
+  })
+
+  it('takes a final the browser gives no confidence for as a guess it may still replace', async () => {
+    // Chrome on Android: each revision of a phrase is marked final, with
+    // confidence 0 until the last.
+    const h = harness()
+    h.loop.start()
+
+    h.recognition.emitFinal('what did he', 0)
+    h.recognition.emitFinal('what did he build at cyber', 0)
+    h.recognition.emitFinal('what did he build at cybernetic labs', 0.92)
+    await vi.advanceTimersByTimeAsync(900)
+
+    expect(h.ask.calls).toEqual(['what did he build at cybernetic labs'])
+  })
+
+  it('lets a prepared question replace words still being said, and their final with them', async () => {
+    const h = harness({ tokens: SPOKEN })
+    h.loop.start()
+
+    h.recognition.emitParts([[' what did he', 0.9], [' study', 0.01]])
+    await vi.advanceTimersByTimeAsync(300)
+    h.loop.sendText('Which languages does he speak?')
+    await vi.advanceTimersByTimeAsync(100)
+    h.recognition.emitFinal(' what did he study', 0.95)
+    await vi.advanceTimersByTimeAsync(3000)
+
+    expect(h.synthesis.cancels).toBe(0)
+    expect(h.ask.calls).toEqual(['Which languages does he speak?'])
+  })
+
+  it('is not put out of step by a voice that reports a cancelled sentence late', async () => {
+    const recognition = new FakeRecognition()
+    const synthesis = new FakeSynthesis()
+    const loop = createVoiceLoop({
+      // The second sentence of an answer arrives a little after the first.
+      ask: () =>
+        (async function* () {
+          yield 'He is a senior engineer. '
+          await new Promise((resolve) => setTimeout(resolve, 200))
+          yield 'He works mostly with Python.'
+        })(),
+      createRecognition: () => recognition,
+      createSynthesis: () => synthesis,
+    })
+    loop.start()
+    loop.sendText('Who is he?')
+    await vi.advanceTimersByTimeAsync(50)
+    const dropped = synthesis.takePending()
+
+    loop.sendText('And what does he use?')
+    await vi.advanceTimersByTimeAsync(50)
+    expect(synthesis.spoken).toHaveLength(2)
+    // Only now does the voice say the first answer's sentence was cut off.
+    for (const done of dropped) done()
+    await vi.advanceTimersByTimeAsync(300)
+
+    // The new answer's first sentence is still being said: its second waits.
+    expect(synthesis.spoken).toHaveLength(2)
+    expect(loop.state).toBe('speaking')
+    synthesis.finish()
+    expect(synthesis.spoken).toHaveLength(3)
+  })
+
   it('does not stop for a scrap of sound', async () => {
     const h = harness({ tokens: SPOKEN })
     await driveToSpeaking(h, QUESTION)
@@ -776,19 +999,6 @@ describe('the loop against what Chrome really sends', () => {
 
     expect(h.synthesis.cancels).toBe(0)
     expect(h.loop.state).toBe('speaking')
-  })
-
-  it('keeps one copy when a browser sends a phrase again each time it grows', async () => {
-    // Chrome on Android marks each growing version of a phrase as final.
-    const h = harness()
-    h.loop.start()
-
-    h.recognition.emitFinal('what', 0)
-    h.recognition.emitFinal('what does he', 0)
-    h.recognition.emitFinal('what does he do', 0.9)
-    await vi.advanceTimersByTimeAsync(900)
-
-    expect(h.ask.calls).toEqual(['what does he do'])
   })
 
   it('goes on saying the sentence it was on when the answer breaks off, then listens', async () => {
@@ -1035,7 +1245,7 @@ class FakeUtterance {
   constructor(public text: string) {}
 }
 
-function fakeSpeechSynthesis(voices: Array<{ name: string; lang: string; localService: boolean }> = []) {
+function fakeSpeechSynthesis(voices: Array<{ name: string; lang: string; localService: boolean; default?: boolean }> = []) {
   const spoken: FakeUtterance[] = []
   const synth = {
     spoken,
@@ -1096,6 +1306,34 @@ describe('the browser voice', () => {
 
     expect(done).toHaveBeenCalledTimes(1)
     expect(synth.cancels).toBe(1)
+  })
+
+  it('does not let a cancelled sentence’s clock cut off the next one', async () => {
+    // A browser that says nothing about a sentence it was told to drop.
+    const synth = fakeSpeechSynthesis([ON_DEVICE])
+    const voice = createBrowserSynthesis()
+    const first = vi.fn()
+    voice.speak('He works in Istanbul.', first)
+    synth.spoken[0].onstart?.()
+
+    voice.cancel()
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(synth.cancels).toBe(1)
+
+    voice.speak('He builds voice agents and document tools for a living.', () => {})
+    synth.spoken[1].onstart?.()
+    await vi.advanceTimersByTimeAsync(9000) // past the first sentence's limit, inside the second's
+
+    expect(synth.cancels).toBe(1)
+  })
+
+  it('prefers the visitor’s own default voice to the first one in the list', () => {
+    // A Mac set to a British voice lists novelty voices first among the American ones.
+    const albert = { name: 'Albert', lang: 'en-US', localService: true }
+    const daniel = { name: 'Daniel', lang: 'en-GB', localService: true, default: true }
+    const synth = fakeSpeechSynthesis([albert, daniel])
+    createBrowserSynthesis().speak('Hello.', () => {})
+    expect(synth.spoken[0].voice).toBe(daniel)
   })
 
   it('speaks with a voice on the device when the browser has one for the language', () => {
