@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { askConcierge, ConciergeError, type Turn } from './ask'
-import { createVoiceLoop, isSpeechSupported, type VoiceLoop, type VoiceState } from './voice'
+import {
+  createVoiceLoop,
+  isSpeechSupported,
+  RecognitionError,
+  speechOutput,
+  type VoiceLoop,
+  type VoiceState,
+  type VoiceTrace,
+} from './voice'
 import TextFallback from './TextFallback'
 import { AskForm, Chips, MicIcon, Transcript, Wave } from './parts'
 import { suggestions } from '../../data/site'
@@ -30,6 +38,24 @@ const WHY_TYPED = {
 } as const
 
 /**
+ * For tuning the loop against a real microphone. With
+ * `localStorage.setItem('voice-trace', '1')`, everything the recogniser reports
+ * and what the loop made of it is kept in `window.__voiceTrace` and logged.
+ */
+function tracer(): ((entry: VoiceTrace) => void) | undefined {
+  try {
+    if (window.localStorage.getItem('voice-trace') !== '1') return undefined
+  } catch {
+    return undefined
+  }
+  const log: unknown[] = ((window as unknown as { __voiceTrace?: unknown[] }).__voiceTrace ??= [])
+  return (entry) => {
+    log.push({ at: Math.round(performance.now()), ...entry })
+    console.debug('[voice]', entry.state, entry.verdict, JSON.stringify(entry.heard), entry.kept ?? '')
+  }
+}
+
+/**
  * The voice agent's panel.
  *
  * One frame for all three screens, so nothing jumps when a visitor starts
@@ -46,6 +72,9 @@ export default function Concierge() {
   const [supported, setSupported] = useState(false)
   const [messages, setMessages] = useState<Turn[]>([])
   const [pending, setPending] = useState<string | undefined>()
+
+  /** Where an answer is turned into sound: decides what the privacy note may say. */
+  const [output, setOutput] = useState<ReturnType<typeof speechOutput>>('none')
 
   const [state, setState] = useState<VoiceState>('idle')
   const [interim, setInterim] = useState('')
@@ -80,6 +109,16 @@ export default function Concierge() {
   // most visitors.
   useEffect(() => setSupported(isSpeechSupported()), [])
 
+  // A browser lists its voices late, and says so with an event.
+  useEffect(() => {
+    const synth = window.speechSynthesis
+    if (!synth) return
+    const read = () => setOutput(speechOutput())
+    read()
+    synth.addEventListener?.('voiceschanged', read)
+    return () => synth.removeEventListener?.('voiceschanged', read)
+  }, [])
+
   const endVoice = useCallback(() => {
     loopRef.current?.stop()
     loopRef.current = null
@@ -99,17 +138,18 @@ export default function Concierge() {
    * Listening is not going to work here: the browser refused the microphone,
    * there is no microphone, or recognition keeps failing.
    *
-   * A voice screen that cannot hear is worse than no voice screen. After a
-   * refusal the loop stops itself, so the form and the prepared questions there
-   * talk to something that no longer answers; after the other two it does not
-   * stop, and restarts recognition for as long as the panel is open while saying
-   * "Listening". So the panel moves to the typed screen, where everything works,
-   * says why, and takes an unanswered question along to be asked there.
+   * A voice screen that cannot hear is worse than no voice screen. The loop has
+   * stopped itself by the time it reports any of these, so the form and the
+   * prepared questions there talk to something that no longer answers. So the
+   * panel moves to the typed screen, where everything works, says why, and
+   * takes an unanswered question along to be asked there.
    */
   const leaveVoice = useCallback(
     (why: keyof typeof WHY_TYPED) => {
       const last = historyRef.current.at(-1)
-      const unanswered = last?.role === 'user' ? last.content : undefined
+      // Only a question still waiting for its answer. One the visitor stopped
+      // has had its request dropped, and is not theirs to have asked again.
+      const unanswered = requestRef.current && last?.role === 'user' ? last.content : undefined
       endVoice()
       // The typed screen adds the question back when it asks it.
       if (unanswered) setMessages((prev) => (prev.at(-1)?.role === 'user' ? prev.slice(0, -1) : prev))
@@ -137,8 +177,6 @@ export default function Concierge() {
       setRemainingMs(SESSION_MS)
 
       let answer = ''
-      /** Recognition errors in a row, with nothing heard in between. */
-      let failures = 0
       const loop = createVoiceLoop({
         ask: (question) => {
           // A question typed or chosen over an answer interrupts it, and the loop
@@ -167,19 +205,21 @@ export default function Concierge() {
           setPartial(answer)
         },
         onError: (e) => {
-          const code = e instanceof Error ? /^speech recognition: (.+)$/.exec(e.message)?.[1] : undefined
-          if (code === 'not-allowed' || code === 'service-not-allowed') return leaveVoice('blocked')
-          if (code === 'audio-capture') return leaveVoice('missing')
-          // The loop restarts recognition after any other error, at once and
-          // without limit. One is a hiccup. Three with nothing heard in between
-          // is a browser where recognition does not work.
-          if (code && ++failures >= 3) return leaveVoice('unavailable')
+          if (e instanceof RecognitionError) {
+            // One failure is a hiccup, and the loop tries again by itself. It
+            // reports a fatal one when listening is not going to work here.
+            if (!e.fatal) return
+            if (e.code === 'not-allowed' || e.code === 'service-not-allowed') return leaveVoice('blocked')
+            if (e.code === 'audio-capture') return leaveVoice('missing')
+            return leaveVoice('unavailable')
+          }
           setError(
             e instanceof ConciergeError
               ? e.friendly
               : 'Something went wrong. You can keep going, or type your question instead.',
           )
         },
+        onTrace: tracer(),
       })
 
       loop.onState((next) => {
@@ -192,10 +232,7 @@ export default function Concierge() {
           if (historyRef.current.at(-1)?.content !== done) append({ role: 'assistant', content: done })
         }
       })
-      loop.onTranscript((text, final) => {
-        failures = 0
-        setInterim(final ? '' : text)
-      })
+      loop.onTranscript((text, final) => setInterim(final ? '' : text))
 
       loopRef.current = loop
       try {
@@ -234,6 +271,17 @@ export default function Concierge() {
     if (spoken) setMessages((prev) => [...prev, { role: 'assistant', content: spoken }])
     setPending(undefined)
     setScreen('text')
+  }
+
+  /**
+   * Stop the answer and go on listening. Talking over it does the same when the
+   * recogniser can make the visitor out, which over loud speakers it often
+   * cannot; this always works.
+   */
+  const stopAnswer = () => {
+    loopRef.current?.interrupt()
+    requestRef.current?.abort()
+    requestRef.current = null
   }
 
   /** Back to the start. The pending question goes too, or the next session would ask it again. */
@@ -313,7 +361,12 @@ export default function Concierge() {
             messages={messages}
             partial={partial}
             interim={interim}
-            empty={<p className="cg-intro">Go ahead, ask about his experience. You can interrupt at any time.</p>}
+            empty={
+              <p className="cg-intro">
+                Go ahead, ask about his experience. You can talk over it to interrupt; if it does not hear you
+                over its own voice, press Stop.
+              </p>
+            }
           />
           <Chips items={suggestions} onPick={(q) => loopRef.current?.sendText(q)} />
           <AskForm onAsk={(q) => loopRef.current?.sendText(q)} />
@@ -335,13 +388,24 @@ export default function Concierge() {
       )}
 
       <footer className="cg-foot">
-        <PrivacyNote voice={supported && screen !== 'text'} missing={!supported && screen === 'text'} />
+        <PrivacyNote voice={supported && screen !== 'text'} missing={!supported && screen === 'text'} output={output} />
         {screen !== 'idle' && (
           <div className="cg-actions">
             {showTimer && (
               <span className="cg-timer" role="timer">
                 {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')} left
               </span>
+            )}
+            {screen === 'voice' && (
+              // Always there, so the row does not shift as the agent starts and stops.
+              <button
+                type="button"
+                className="btn btn--line btn--sm"
+                onClick={stopAnswer}
+                disabled={state !== 'thinking' && state !== 'speaking'}
+              >
+                Stop
+              </button>
             )}
             {screen === 'voice' && (
               <button type="button" className="btn btn--line btn--sm" onClick={toTyping}>
@@ -367,16 +431,30 @@ export default function Concierge() {
  * The honest cost of free transport.
  *
  * Chromium's SpeechRecognition is not on-device: it streams microphone audio to
- * Google's servers. A visitor pressing a microphone button on a personal site
- * deserves to be told that before they speak, not in a policy page.
+ * the browser maker's servers. A visitor pressing a microphone button on a
+ * personal site deserves to be told that before they speak, not in a policy
+ * page. The same goes for the answer's voice, which is only made on the device
+ * when the browser has a voice of its own: Chrome on Linux, for one, often has
+ * none and sends the text out to be spoken.
  */
-function PrivacyNote({ voice, missing }: { voice: boolean; missing: boolean }) {
+function PrivacyNote({
+  voice,
+  missing,
+  output,
+}: {
+  voice: boolean
+  missing: boolean
+  output: ReturnType<typeof speechOutput>
+}) {
   return (
     <p className="cg-note">
-      {missing &&
-        'This browser has no speech recognition, so the voice loop is unavailable here. It works in Chrome and Edge. '}
+      {missing && 'The voice loop runs in Chrome and Edge, so in this browser the conversation is typed. '}
       {voice &&
-        'Speech recognition runs through your browser’s provider: in Chrome and Edge that means audio is sent to Google. Speech output is generated on your device. '}
+        'Speech recognition runs through your browser’s provider, so your audio is sent to its servers: in Chrome, Google’s. '}
+      {voice && output === 'device' && 'Speech output is generated on your device. '}
+      {voice &&
+        output === 'online' &&
+        'This browser has no voice of its own for English, so the text of each answer is sent to its provider to be spoken. '}
       Questions go to a server function that answers from a fixed dossier. No conversation is
       stored, here or anywhere else.
     </p>

@@ -74,7 +74,16 @@ npm run check
 
 ## The voice agent
 
-The agent's function only accepts requests from `https://abdash.net`, so it cannot be exercised end to end from a local build. `npm run check` covers the typed path against a stubbed network, and `npm test` covers the voice loop with fake speech backends. Voice itself is checked on the live site.
+The agent's function only accepts requests from `https://abdash.net`, so it cannot be exercised end to end from a local build. `npm run check` covers the panel against a stubbed network and a stand-in microphone, and `npm test` covers the voice loop with fake speech backends, several of them replaying what Chrome's recogniser really sent.
+
+How the loop takes turns is written at the top of `src/components/concierge/voice.ts`. What matters when changing it:
+
+- Chrome and Edge get voice. Safari and Firefox get the typed conversation.
+- The microphone hears the speakers, and the recogniser transcribes the agent's own voice accurately and with high confidence. The loop knows what it said, and takes those words out of what it hears before deciding that anyone spoke.
+- Talking over an answer stops it when the recogniser can make the visitor out: with headphones, about two seconds after they start. Over speakers it mostly cannot, which is why the panel has a Stop button.
+- The figures in the code were measured against Chrome 155, with a synthetic voice as the visitor and the agent's speech fed back into the microphone. The loop has not been run by a person at a real microphone.
+
+To see what the loop makes of everything it hears, run `localStorage.setItem('voice-trace', '1')` in the console and reload. Each result and the verdict on it is logged, and kept in `window.__voiceTrace`.
 
 ## Notes
 
