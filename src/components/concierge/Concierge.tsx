@@ -9,6 +9,7 @@ import {
   type VoiceState,
   type VoiceTrace,
 } from './voice'
+import { createHostedRecognition } from './listen'
 import TextFallback from './TextFallback'
 import { AskForm, Chips, MicIcon, Transcript, Wave } from './parts'
 import { suggestions } from '../../data/site'
@@ -34,6 +35,9 @@ const WHY_TYPED = {
   blocked:
     'The microphone is blocked for this site, so this carries on in writing. Allow it in your browser if you would rather talk.',
   missing: 'No microphone was found, so this carries on in writing.',
+  unreachable:
+    'Speech recognition could not reach its service from this network, so this carries on in writing.',
+  limit: 'Voice has reached its limit for now, so this carries on in writing.',
   unavailable: 'Speech recognition is not responding in this browser, so this carries on in writing.',
 } as const
 
@@ -75,6 +79,8 @@ export default function Concierge() {
 
   /** Where an answer is turned into sound: decides what the privacy note may say. */
   const [output, setOutput] = useState<ReturnType<typeof speechOutput>>('none')
+  /** Whether the voice session moved to hosted listening, which the note has to say. */
+  const [hosted, setHosted] = useState(false)
 
   const [state, setState] = useState<VoiceState>('idle')
   const [interim, setInterim] = useState('')
@@ -175,6 +181,7 @@ export default function Concierge() {
       setPending(undefined)
       setScreen('voice')
       setRemainingMs(SESSION_MS)
+      setHosted(false)
 
       let answer = ''
       const loop = createVoiceLoop({
@@ -211,6 +218,8 @@ export default function Concierge() {
             if (!e.fatal) return
             if (e.code === 'not-allowed' || e.code === 'service-not-allowed') return leaveVoice('blocked')
             if (e.code === 'audio-capture') return leaveVoice('missing')
+            if (e.code === 'network') return leaveVoice('unreachable')
+            if (e.code === 'voice-limit') return leaveVoice('limit')
             return leaveVoice('unavailable')
           }
           setError(
@@ -220,6 +229,10 @@ export default function Concierge() {
           )
         },
         onTrace: tracer(),
+        // Where the browser's recogniser cannot reach its service (it fails
+        // with `network` a second after it starts), listen through ElevenLabs.
+        fallbackRecognition: () => createHostedRecognition(),
+        onFallback: () => setHosted(true),
       })
 
       loop.onState((next) => {
@@ -388,7 +401,12 @@ export default function Concierge() {
       )}
 
       <footer className="cg-foot">
-        <PrivacyNote voice={supported && screen !== 'text'} missing={!supported && screen === 'text'} output={output} />
+        <PrivacyNote
+          voice={supported && screen !== 'text'}
+          missing={!supported && screen === 'text'}
+          hosted={hosted && screen === 'voice'}
+          output={output}
+        />
         {screen !== 'idle' && (
           <div className="cg-actions">
             {showTimer && (
@@ -433,24 +451,32 @@ export default function Concierge() {
  * Chromium's SpeechRecognition is not on-device: it streams microphone audio to
  * the browser maker's servers. A visitor pressing a microphone button on a
  * personal site deserves to be told that before they speak, not in a policy
- * page. The same goes for the answer's voice, which is only made on the device
- * when the browser has a voice of its own: Chrome on Linux, for one, often has
- * none and sends the text out to be spoken.
+ * page. Where those servers cannot be reached the audio goes to ElevenLabs
+ * instead, and the note says so before and while it does. The same goes for the
+ * answer's voice, which is only made on the device when the browser has a voice
+ * of its own: Chrome on Linux, for one, often has none and sends the text out
+ * to be spoken.
  */
 function PrivacyNote({
   voice,
   missing,
+  hosted,
   output,
 }: {
   voice: boolean
   missing: boolean
+  hosted: boolean
   output: ReturnType<typeof speechOutput>
 }) {
   return (
     <p className="cg-note">
       {missing && 'The voice loop runs in Chrome and Edge, so in this browser the conversation is typed. '}
       {voice &&
-        'Speech recognition runs through your browser’s provider, so your audio is sent to its servers: in Chrome, Google’s. '}
+        hosted &&
+        'Your browser could not reach its own speech service, so your audio is going to ElevenLabs to be transcribed. '}
+      {voice &&
+        !hosted &&
+        'Speech recognition runs through your browser’s provider, so your audio is sent to its servers: in Chrome, Google’s, or ElevenLabs’ where Google’s cannot be reached. '}
       {voice && output === 'device' && 'Speech output is generated on your device. '}
       {voice &&
         output === 'online' &&

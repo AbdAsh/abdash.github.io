@@ -1,7 +1,7 @@
 import type { Figure } from '../types'
 
 /* The voice agent on the site ("Interview my AI"). Facts from docs/superpowers/specs/2026-08-01-concierge-design.md and content.md:
-   input is the browser's Web Speech API SpeechRecognition, output is SpeechSynthesis; a language model answers with the dossier in context
+   input is the browser's Web Speech API SpeechRecognition (ElevenLabs realtime transcription where the browser's cannot reach its service), output is SpeechSynthesis; a language model answers with the dossier in context
    (the dossier is compiled from the CV and the site); turn-taking, barge-in and silence detection are implemented in the page; there is a typed fallback. */
 const figure: Figure = {
   size: 'mini',
@@ -39,8 +39,8 @@ const figure: Figure = {
     {
       title: { en: 'The browser listens and speaks', ar: 'المتصفح يسمع ويتكلم' },
       body: {
-        en: 'Your voice becomes text and the answer becomes speech in {{br|your browser}}, through the Web Speech API. No voice platform sits in between.',
-        ar: 'يتحوّل صوتك إلى نص وتتحوّل الإجابة إلى كلام داخل {{br|متصفحك}} عبر [[Web Speech API]]. لا منصّة صوتية في الوسط.',
+        en: 'Your voice becomes text and the answer becomes speech in {{br|your browser}}, through the Web Speech API. If the browser cannot reach its speech service, ElevenLabs transcribes instead.',
+        ar: 'يتحوّل صوتك إلى نص وتتحوّل الإجابة إلى كلام داخل {{br|متصفحك}} عبر [[Web Speech API]]. وإن تعذّر على المتصفح الوصول إلى خدمة الكلام، يتولّى [[ElevenLabs]] النسخ.',
       },
     },
     {
