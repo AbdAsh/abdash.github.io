@@ -4,7 +4,10 @@
  * This is the part of the concierge worth building carefully, because it is the
  * part being claimed: turn-taking, barge-in, silence detection and interrupt
  * handling implemented against the raw browser speech API rather than rented
- * from a hosted voice platform.
+ * from a hosted voice platform. Only the hearing can be hired: where the
+ * browser's recogniser cannot reach its service, a fallback recogniser (hosted
+ * transcription, `listen.ts`) stands in for it behind the same interface, and
+ * everything below goes on as before.
  *
  * It is written as an explicit state machine — idle → listening → thinking →
  * speaking → listening — rather than as nested callbacks, because the failure
@@ -110,6 +113,16 @@ export interface VoiceLoopOptions {
    *  not acted on while the loop is answering. */
   settledFloor?: number
   createRecognition?: () => RecognitionBackend
+  /**
+   * What to listen through when the browser's recogniser cannot: it fails with
+   * `network` (it opened the microphone and could not reach its service), it
+   * has no service it may use, or its sessions keep dying at once. The loop
+   * moves once per voice session and does not move back. Not for a refused or
+   * missing microphone, which the fallback would need as well.
+   */
+  fallbackRecognition?: () => RecognitionBackend
+  /** Called when the loop moves to the fallback, for what the panel tells the visitor. */
+  onFallback?: () => void
   createSynthesis?: () => SynthesisBackend
   onError?: (e: unknown) => void
   /** Called with each answer token as it streams, for the on-screen transcript. */
@@ -183,8 +196,19 @@ const QUICK_END_MS = 1000
 const RETRY_MS = 300
 /** This many sessions in a row that failed or died at once, and listening is not going to work. */
 const MAX_BARREN_SESSIONS = 3
-/** Errors no retry will cure. */
-const HOPELESS = new Set(['not-allowed', 'service-not-allowed', 'audio-capture', 'language-not-supported'])
+/** Errors no retry will cure. The last two are the fallback's: hosted listening
+ *  is switched off, or has spent what it may spend. */
+const HOPELESS = new Set([
+  'not-allowed',
+  'service-not-allowed',
+  'audio-capture',
+  'language-not-supported',
+  'voice-off',
+  'voice-limit',
+])
+/** Errors that say the browser's own recogniser cannot work here, while the
+ *  microphone can. A fallback recogniser would. */
+const MOVE_ON = new Set(['network', 'service-not-allowed', 'language-not-supported'])
 
 /* ── text helpers ───────────────────────────────────────────────────────── */
 
@@ -429,6 +453,11 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
   let sessionFailed = false
   /** Sessions in a row that failed, or ended at once, without hearing anything. */
   let barrenSessions = 0
+  /** The error that made the last of them fail, if one did: what giving up reports. */
+  let lastError: string | null = null
+  /** What the next recogniser is made with, and whether that is the fallback. */
+  let makeNext = makeRecognition
+  let movedOn = false
 
   const stateCbs = new Set<(s: VoiceState) => void>()
   const transcriptCbs = new Set<(text: string, final: boolean) => void>()
@@ -491,7 +520,7 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
     retryTimer = null
     if (!active) return
     if (!recognition) {
-      recognition = makeRecognition()
+      recognition = makeNext()
       recognition.onresult = handleResult
       recognition.onend = handleEnd
       recognition.onerror = handleError
@@ -527,7 +556,8 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
     // loop behind a panel that says "Listening".
     barrenSessions += 1
     if (barrenSessions >= MAX_BARREN_SESSIONS) {
-      giveUp('unavailable')
+      if (moveOn()) return
+      giveUp(lastError ?? 'unavailable')
       return
     }
     retryTimer = setTimeout(startRecognition, RETRY_MS * barrenSessions)
@@ -537,12 +567,53 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
     if (!active) return
     // 'no-speech' and 'aborted' are routine; onend follows and restarts us.
     if (e.error === 'no-speech' || e.error === 'aborted') return
+    // Measured on a visitor's Chrome: `network` 0.9 s after every start, the
+    // microphone open and nothing ever heard. No retry cures that, and the
+    // fallback does: move at once rather than after three failures.
+    if (MOVE_ON.has(e.error) && moveOn()) return
     if (HOPELESS.has(e.error)) {
       giveUp(e.error)
       return
     }
     sessionFailed = true
+    lastError = e.error
     opts.onError?.(new RecognitionError(e.error, false))
+  }
+
+  /**
+   * Listen through the fallback from now on. False when there is none, or the
+   * loop is already on it.
+   *
+   * The recogniser being left is cut off first: its own `onend` and any late
+   * result belong to a session the loop has walked away from. The turn buffer
+   * stays, so words it had started hearing are joined by what the fallback
+   * hears next.
+   */
+  function moveOn(): boolean {
+    if (movedOn || !opts.fallbackRecognition) return false
+    movedOn = true
+    const left = recognition
+    recognition = null
+    if (left) {
+      left.onresult = null
+      left.onend = null
+      left.onerror = null
+      try {
+        left.abort()
+      } catch {
+        // Already stopped, which is all that was wanted.
+      }
+    }
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer)
+      retryTimer = null
+    }
+    makeNext = opts.fallbackRecognition
+    barrenSessions = 0
+    lastError = null
+    opts.onFallback?.()
+    startRecognition()
+    return true
   }
 
   /** Listening is not going to work. Stop, then say why. */
@@ -621,6 +692,7 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
     if (!active) return
     sessionHeard = true
     barrenSessions = 0
+    lastError = null
 
     const text = e.transcript.trim()
     if (text) {
@@ -850,6 +922,10 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
     if (active) return
     active = true
     barrenSessions = 0
+    lastError = null
+    // Each voice session tries the browser's own recogniser first.
+    makeNext = makeRecognition
+    movedOn = false
     clearTurnBuffer()
     setState('listening')
     startRecognition()

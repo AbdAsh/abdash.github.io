@@ -473,6 +473,33 @@ const checks = {
     }
   },
 
+  async 'where the recogniser cannot reach its service, the agent listens through ElevenLabs instead'() {
+    const { context, page, sent } = await agentPage({ mic: 'flaky', hosted: 'on' })
+    await page.locator('.cg-start').click()
+    await page.waitForFunction(() => window.__socket?.url)
+    const url = new URL(await page.evaluate(() => window.__socket.url))
+    assert(url.host === 'api.elevenlabs.io', `the socket went to ${url.host}`)
+    assert(url.searchParams.get('token') === 'sutkn_check', 'the socket was not opened with the ticket')
+    assert(url.searchParams.get('audio_format') === 'pcm_16000', `the audio is ${url.searchParams.get('audio_format')}`)
+    assert(/ElevenLabs/.test(await page.locator('.cg-note').innerText()), 'the note does not say the audio goes to ElevenLabs')
+
+    await page.evaluate(() => window.__socket.open())
+    // The microphone's audio is on its way, a tenth of a second at a time.
+    await page.waitForFunction(() => window.__socket.chunks >= 3)
+    await page.evaluate(() => {
+      window.__socket.say({ message_type: 'partial_transcript', text: 'what does he do' })
+      window.__socket.say({ message_type: 'committed_transcript', text: 'What does he do?' })
+    })
+    await page.waitForFunction((text) => document.querySelector('.cg-msg-assistant')?.textContent.includes(text), ANSWER)
+    assert(sent.length === 1 && sent[0].question === 'What does he do?', `asked ${JSON.stringify(sent.map((b) => b.question))}`)
+    assert((await page.locator('.cg-alert').count()) === 0, 'a notice is up although listening moved')
+    assert(
+      (await page.evaluate(() => window.__mic.starts)) === 1,
+      'the browser recogniser was started again after the loop moved off it',
+    )
+    await context.close()
+  },
+
   async 'a spoken question that Chrome delivers in pieces is asked whole, and once'() {
     const { context, page, sent } = await agentPage({ mic: 'allow' })
     await page.locator('.cg-start').click()
@@ -686,8 +713,13 @@ async function agentState(page, wanted) {
  * `stallAfter` swaps the network stand-in for one inside the page that sends the
  * answer a word at a time and stops after that many words, which is the only way
  * to be in the middle of an answer for as long as a check needs.
+ *
+ * `hosted` is what the hosted listening (ElevenLabs, used when the recogniser
+ * fails with a network error) finds: 'off' by default, the token function's
+ * answer when it is not set up, or 'on', a token, a microphone made of silence,
+ * and a stand-in socket. `window.__socket.say(message)` speaks for the service.
  */
-async function agentPage({ mic, delay = 0, stallAfter = null, vendor = null, voices = [] }) {
+async function agentPage({ mic, delay = 0, stallAfter = null, vendor = null, voices = [], hosted = 'off' }) {
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type' }
   const context = await browser.newContext(DESKTOP)
   const page = await context.newPage()
@@ -737,6 +769,29 @@ async function agentPage({ mic, delay = 0, stallAfter = null, vendor = null, voi
     window.SpeechRecognition = Recognition
     window.webkitSpeechRecognition = Recognition
 
+    // Hosted listening: a microphone that hears silence, and a socket that
+    // records what it is sent and says what a check tells it to.
+    navigator.mediaDevices.getUserMedia = async () => new AudioContext().createMediaStreamDestination().stream
+    window.WebSocket = class {
+      constructor(url) {
+        this.url = url
+        this.chunks = 0
+        window.__socket = this
+      }
+      send(data) {
+        if (JSON.parse(data).message_type === 'input_audio_chunk') this.chunks++
+      }
+      close() {
+        this.onclose?.()
+      }
+      open() {
+        this.onopen?.()
+      }
+      say(message) {
+        this.onmessage?.({ data: JSON.stringify(message) })
+      }
+    }
+
     const speaking = []
     window.SpeechSynthesisUtterance = class {
       constructor(text) {
@@ -781,6 +836,11 @@ async function agentPage({ mic, delay = 0, stallAfter = null, vendor = null, voi
     }
     },
     { mode: mic, answer: ANSWER, stallAfter, vendor, voices },
+  )
+  await page.route('**/concierge-listen', (route) =>
+    hosted === 'on'
+      ? route.fulfill({ status: 200, headers: cors, json: { token: 'sutkn_check', model: 'scribe_v2_realtime', sessionSeconds: 300 } })
+      : route.fulfill({ status: 503, headers: cors, json: { error: 'Hosted listening is not set up.', reason: 'off' } }),
   )
   await page.route('**/concierge-turn', async (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })

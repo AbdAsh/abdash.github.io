@@ -150,13 +150,16 @@ const ANSWER = [
   'He works in Istanbul.',
 ]
 
-function harness(opts: { tokens?: string[]; silenceMs?: number } = {}) {
+function harness(opts: { tokens?: string[]; silenceMs?: number; fallback?: boolean } = {}) {
   const recognition = new FakeRecognition()
+  /** What the loop listens through when the browser's recogniser cannot. */
+  const fallback = new FakeRecognition()
   const synthesis = new FakeSynthesis()
   const ask = scriptedAsk(opts.tokens ?? ANSWER)
   const states: VoiceState[] = []
   const transcripts: Array<{ text: string; final: boolean }> = []
   const errors: unknown[] = []
+  const moves = { made: 0, told: 0 }
 
   const loop = createVoiceLoop({
     ask,
@@ -164,11 +167,20 @@ function harness(opts: { tokens?: string[]; silenceMs?: number } = {}) {
     createRecognition: () => recognition,
     createSynthesis: () => synthesis,
     onError: (e) => errors.push(e),
+    ...(opts.fallback
+      ? {
+          fallbackRecognition: () => {
+            moves.made++
+            return fallback
+          },
+          onFallback: () => moves.told++,
+        }
+      : {}),
   })
   loop.onState((s) => states.push(s))
   loop.onTranscript((text, final) => transcripts.push({ text, final }))
 
-  return { loop, recognition, synthesis, ask, states, transcripts, errors }
+  return { loop, recognition, fallback, moves, synthesis, ask, states, transcripts, errors }
 }
 
 /** Runs one full turn up to the point where the loop is speaking the answer. */
@@ -1060,7 +1072,8 @@ describe('recognition that fails', () => {
     expect(h.recognition.startCalls).toBe(3)
     const last = h.errors.at(-1)
     expect(last).toBeInstanceOf(RecognitionError)
-    expect(last).toMatchObject({ code: 'unavailable', fatal: true })
+    // Named for what kept going wrong, so the panel can say it in words.
+    expect(last).toMatchObject({ code: 'network', fatal: true })
 
     // And stays stopped.
     await vi.advanceTimersByTimeAsync(10_000)
@@ -1135,6 +1148,130 @@ describe('recognition that fails', () => {
     expect(h.errors[0]).toBeInstanceOf(RecognitionError)
     expect(h.errors[0]).toMatchObject({ code: 'not-allowed', fatal: true })
     expect((h.errors[0] as Error).message).toBe('speech recognition: not-allowed')
+  })
+})
+
+describe('listening elsewhere when the browser cannot', () => {
+  // Recorded from a visitor's desktop Chrome on 2026-12-16: the recogniser
+  // opened the microphone and then gave up, every time.
+  //   14 start · 328 audiostart · 874 error network · 874 end
+  function chromeCannotReachItsService(r: FakeRecognition): void {
+    r.fail('network')
+    r.spuriousEnd()
+  }
+
+  it('moves to the fallback at the browser’s first network failure, and listens there', async () => {
+    const h = harness({ fallback: true })
+    h.loop.start()
+    chromeCannotReachItsService(h.recognition)
+
+    expect(h.moves).toEqual({ made: 1, told: 1 })
+    expect(h.fallback.startCalls).toBe(1)
+    expect(h.loop.state).toBe('listening')
+    expect(h.errors).toEqual([])
+
+    h.fallback.emitInterim('what does he do', 0)
+    h.fallback.emitFinal('What does he do at Apex Health?', 1)
+    await vi.advanceTimersByTimeAsync(900)
+    expect(h.ask.calls).toEqual(['What does he do at Apex Health?'])
+  })
+
+  it('lets go of the browser’s recogniser when it moves, and hears nothing more from it', async () => {
+    const h = harness({ fallback: true })
+    h.loop.start()
+    h.recognition.fail('network')
+    expect(h.recognition.abortCalls).toBe(1)
+
+    // What the old recogniser does next is not the loop's business any more.
+    h.recognition.spuriousEnd()
+    h.recognition.emitFinal('tell me about recto')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(h.recognition.startCalls).toBe(1)
+    expect(h.ask.calls).toEqual([])
+    expect(h.fallback.startCalls).toBe(1)
+  })
+
+  it('moves when the browser has no speech service it may use', () => {
+    for (const error of ['service-not-allowed', 'language-not-supported']) {
+      const h = harness({ fallback: true })
+      h.loop.start()
+      h.recognition.fail(error)
+      h.recognition.spuriousEnd()
+      expect(h.fallback.startCalls, error).toBe(1)
+      expect(h.loop.state, error).toBe('listening')
+    }
+  })
+
+  it('moves after three sessions that die at once, instead of giving up', async () => {
+    const h = harness({ fallback: true })
+    h.loop.start()
+    for (let i = 0; i < 3; i++) {
+      await vi.advanceTimersByTimeAsync(50)
+      h.recognition.spuriousEnd()
+      await vi.advanceTimersByTimeAsync(700)
+    }
+    expect(h.fallback.startCalls).toBe(1)
+    expect(h.loop.state).toBe('listening')
+    expect(h.errors).toEqual([])
+  })
+
+  it('does not move for a microphone that is refused or missing: the fallback needs it too', () => {
+    for (const error of ['not-allowed', 'audio-capture']) {
+      const h = harness({ fallback: true })
+      h.loop.start()
+      h.recognition.fail(error)
+      expect(h.moves.made, error).toBe(0)
+      expect(h.loop.state, error).toBe('idle')
+      expect(h.errors[0], error).toMatchObject({ code: error, fatal: true })
+    }
+  })
+
+  it('moves only once, and gives up with what went wrong when the fallback cannot listen either', async () => {
+    const h = harness({ fallback: true })
+    h.loop.start()
+    chromeCannotReachItsService(h.recognition)
+
+    for (let i = 0; i < 3; i++) {
+      h.fallback.fail('network')
+      h.fallback.spuriousEnd()
+      await vi.advanceTimersByTimeAsync(2000)
+    }
+    expect(h.moves.made).toBe(1)
+    expect(h.loop.state).toBe('idle')
+    expect(h.errors.at(-1)).toMatchObject({ code: 'network', fatal: true })
+  })
+
+  it('gives up at once when the hosted listening is switched off or at its limit', () => {
+    for (const error of ['voice-off', 'voice-limit']) {
+      const h = harness({ fallback: true })
+      h.loop.start()
+      chromeCannotReachItsService(h.recognition)
+      h.fallback.fail(error)
+      expect(h.loop.state, error).toBe('idle')
+      expect(h.errors.at(-1), error).toMatchObject({ code: error, fatal: true })
+    }
+  })
+
+  it('carries a question the browser had started hearing over to the fallback', async () => {
+    const h = harness({ fallback: true })
+    h.loop.start()
+    h.recognition.emitInterim('what does he', 0.9)
+    chromeCannotReachItsService(h.recognition)
+    h.fallback.emitFinal('what does he do', 1)
+    await vi.advanceTimersByTimeAsync(900)
+    expect(h.ask.calls).toEqual(['what does he do'])
+  })
+
+  it('starts the next voice session on the browser’s recogniser again', () => {
+    const h = harness({ fallback: true })
+    h.loop.start()
+    chromeCannotReachItsService(h.recognition)
+    h.loop.stop()
+    expect(h.fallback.abortCalls).toBe(1)
+
+    h.loop.start()
+    expect(h.recognition.startCalls).toBe(2)
+    expect(h.fallback.startCalls).toBe(1)
   })
 })
 
