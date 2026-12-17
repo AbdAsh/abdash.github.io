@@ -134,7 +134,8 @@ export interface VoiceLoopOptions {
   settledFloor?: number
   /** What hears the visitor: ElevenLabs' realtime transcription on the site (listen.ts). */
   createRecognition: () => RecognitionBackend
-  createSynthesis?: () => SynthesisBackend
+  /** What speaks the answers: ElevenLabs' voice on the site (speak.ts). */
+  createSynthesis: () => SynthesisBackend
   onError?: (e: unknown) => void
   /** Called with each answer token as it streams, for the on-screen transcript. */
   onAnswerToken?: (token: string) => void
@@ -412,7 +413,7 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
   const silenceMs = opts.silenceMs ?? DEFAULT_SILENCE_MS
   const settledFloor = opts.settledFloor ?? DEFAULT_SETTLED_FLOOR
   const makeRecognition = opts.createRecognition
-  const makeSynthesis = opts.createSynthesis ?? createBrowserSynthesis
+  const makeSynthesis = opts.createSynthesis
 
   let state: VoiceState = 'idle'
   /** True between start() and stop(). Every async continuation checks it. */
@@ -983,133 +984,5 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
       return () => transcriptCbs.delete(cb)
     },
     sendText,
-  }
-}
-
-/* ── the browser's voice, where the natural one cannot be had ─────────── */
-
-/** An utterance that has not started by now is not going to. Measured: a voice
- *  fetched over the network starts about 600 ms after it is asked. */
-const SPEECH_START_MS = 4000
-/** How long an utterance may take before it is given up on. Measured: about
- *  70 ms a character at this rate. */
-const SPEECH_BASE_MS = 5000
-const SPEECH_MS_PER_CHAR = 150
-
-function browserSynthesis(): SpeechSynthesis | null {
-  if (typeof window === 'undefined') return null
-  return (window as unknown as { speechSynthesis?: SpeechSynthesis }).speechSynthesis ?? null
-}
-
-/**
- * The best-sounding voice the browser has for `lang`, or null to leave it to
- * the browser.
- *
- * Natural first: Edge's "(Natural)" voices, then Chrome's Google voices, then a
- * Mac's premium ones. The voices installed on a Windows or Linux machine sound
- * robotic (the owner's complaint, 2026-12-17), so they come after; among them
- * the visitor's own default, since on a Mac set to a British voice the first
- * American one in the list is a novelty voice. The better voices are made on
- * the browser maker's servers.
- */
-function pickVoice(synth: SpeechSynthesis, lang: string): SpeechSynthesisVoice | null {
-  const voices = typeof synth.getVoices === 'function' ? synth.getVoices() : []
-  const tag = (voice: SpeechSynthesisVoice) => voice.lang.replace('_', '-')
-  const same = voices.filter((voice) => tag(voice).split('-')[0] === lang.split('-')[0])
-  const rank = (voice: SpeechSynthesisVoice) =>
-    /\b(natural|neural)\b/i.test(voice.name)
-      ? 0
-      : /^google\b/i.test(voice.name)
-        ? 1
-        : /\b(premium|enhanced)\b/i.test(voice.name)
-          ? 2
-          : voice.default
-            ? 3
-            : voice.localService
-              ? 4
-              : 5
-  const exact = (voice: SpeechSynthesisVoice) => (tag(voice) === lang ? 0 : 1)
-  return [...same].sort((a, b) => rank(a) - rank(b) || exact(a) - exact(b))[0] ?? null
-}
-
-/** How fast a browser voice gets through a sentence, for one that does not say.
- *  Measured: about 70 ms a character at the rate below. */
-const SPEECH_MS_PER_CHAR_SAID = 70
-
-export function createBrowserSynthesis(lang = 'en-US'): SynthesisBackend {
-  const synth = browserSynthesis()
-  if (!synth) throw new Error('SpeechSynthesis is not available in this browser')
-
-  /** Sentences that have not reported back yet. */
-  const unfinished = new Set<() => void>()
-
-  return {
-    speak(text, onDone, onProgress) {
-      const utterance = new SpeechSynthesisUtterance(text)
-      utterance.lang = lang
-      utterance.rate = 1.05
-      const voice = pickVoice(synth, lang)
-      if (voice) utterance.voice = voice
-
-      let done = false
-      let startTimer: ReturnType<typeof setTimeout> | null = null
-      let endTimer: ReturnType<typeof setTimeout> | null = null
-      /** Guesses how far the voice has got, until it says so itself. */
-      let guess: ReturnType<typeof setInterval> | null = null
-      let boundaries = false
-      const finish = () => {
-        if (done) return
-        done = true
-        unfinished.delete(finish)
-        if (startTimer !== null) clearTimeout(startTimer)
-        if (endTimer !== null) clearTimeout(endTimer)
-        if (guess !== null) clearInterval(guess)
-        onProgress?.(text.length)
-        onDone()
-      }
-      unfinished.add(finish)
-      // The loop waits for every utterance to report back, and a browser's
-      // synthesiser does not always: one that never starts, or starts and never
-      // ends, would leave the panel on "Speaking" for good.
-      const abandon = () => {
-        if (done) return
-        synth.cancel()
-        finish()
-      }
-
-      utterance.onstart = () => {
-        if (startTimer !== null) clearTimeout(startTimer)
-        startTimer = null
-        // Local voices report each word; Chrome's online ones report nothing,
-        // and for them the captions go at the voice's usual pace.
-        if (!onProgress) return
-        const started = Date.now()
-        guess = setInterval(() => {
-          if (boundaries || done) return
-          onProgress(Math.min(text.length - 1, Math.floor((Date.now() - started) / SPEECH_MS_PER_CHAR_SAID)))
-        }, 100)
-      }
-      utterance.onboundary = (e) => {
-        if (done) return
-        boundaries = true
-        const length = e.charLength || (/^\S+/.exec(text.slice(e.charIndex))?.[0].length ?? 0)
-        onProgress?.(e.charIndex + length)
-      }
-      utterance.onend = finish
-      // A cancelled utterance fires onerror, not onend. Without this the queue
-      // would stall forever on the first interruption. A browser with no voice
-      // at all fires it at once ("synthesis-failed"), and the answer is text only.
-      utterance.onerror = finish
-
-      startTimer = setTimeout(abandon, SPEECH_START_MS)
-      endTimer = setTimeout(abandon, SPEECH_BASE_MS + text.length * SPEECH_MS_PER_CHAR)
-      synth.speak(utterance)
-    },
-    cancel() {
-      synth.cancel()
-      // Not left to the browser's own report: one that never came would leave a
-      // dropped sentence's clock running, to cut off whatever is speaking later.
-      for (const finish of [...unfinished]) finish()
-    },
   }
 }

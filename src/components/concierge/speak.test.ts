@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import type { SynthesisBackend } from './voice'
 import type { SocketLike } from './listen'
 import {
   createNaturalSynthesis,
@@ -59,19 +58,6 @@ class FakeAudio implements AudioOut {
   }
 }
 
-class FakeVoice implements SynthesisBackend {
-  spoken: string[] = []
-  cancels = 0
-  done: Array<() => void> = []
-  speak(text: string, onDone: () => void): void {
-    this.spoken.push(text)
-    this.done.push(onDone)
-  }
-  cancel(): void {
-    this.cancels++
-  }
-}
-
 /** Base64 of 16-bit PCM silence lasting `seconds` at 24 kHz. */
 function pcm(seconds: number): string {
   return Buffer.alloc(Math.round(seconds * 24000) * 2).toString('base64')
@@ -97,7 +83,6 @@ const S2 = 'He works in Istanbul.'
 function rig(over: { ticket?: () => Promise<SpeakTicket> } = {}) {
   const sockets: FakeSocket[] = []
   const audio = new FakeAudio()
-  const browser = new FakeVoice()
   const tickets = { asked: 0 }
   const told: Array<[string, string | undefined]> = []
   const voice = createNaturalSynthesis({
@@ -113,11 +98,10 @@ function rig(over: { ticket?: () => Promise<SpeakTicket> } = {}) {
       return socket
     },
     audio: () => audio,
-    fallback: () => browser,
     onVoice: (which, why) => told.push([which, why]),
   })
   const socket = () => sockets.at(-1) as FakeSocket
-  return { voice, sockets, socket, audio, browser, tickets, told }
+  return { voice, sockets, socket, audio, tickets, told }
 }
 
 /** Starts an answer and lets the ticket arrive and the connection open. */
@@ -322,10 +306,9 @@ describe('the natural voice', () => {
     expect(r.socket().closed).toBe(true)
     r.socket().say(audioFor(`${S2} `, 1))
     expect(r.audio.played).toHaveLength(1)
-    expect(r.browser.cancels).toBe(1)
   })
 
-  it('reports a sentence it was speaking when cancelled as over, as the browser’s voice does', async () => {
+  it('reports a sentence it was speaking when cancelled as over, once', async () => {
     const r = rig()
     await connected(r)
     r.voice.prepare?.(S1)
@@ -357,18 +340,26 @@ describe('the natural voice', () => {
   })
 })
 
+/** A sentence shown without a voice: over at once, the whole of it on screen, nothing played. */
+async function unvoiced(r: ReturnType<typeof rig>, text: string) {
+  const done = vi.fn()
+  const said: number[] = []
+  r.voice.speak(text, done, (n) => said.push(n))
+  await vi.advanceTimersByTimeAsync(0)
+  return { done, said }
+}
+
 describe('when the natural voice cannot be had', () => {
-  it('speaks in the browser’s voice when it is not set up, and stops asking for the rest of the visit', async () => {
+  it('shows the answer in writing when it is not set up, and stops asking for the rest of the visit', async () => {
     const r = rig({ ticket: () => Promise.reject(new SpeakError('off')) })
     r.voice.begin?.()
     r.voice.prepare?.(S1)
     await vi.advanceTimersByTimeAsync(0)
-    const done = vi.fn()
-    r.voice.speak(S1, done)
-    expect(r.browser.spoken).toEqual([S1])
-    r.browser.done[0]()
+    const { done, said } = await unvoiced(r, S1)
     expect(done).toHaveBeenCalledTimes(1)
-    expect(r.told).toEqual([['browser', 'off']])
+    expect(said.at(-1)).toBe(S1.length)
+    expect(r.audio.played).toEqual([])
+    expect(r.told).toEqual([['none', 'off']])
 
     let asked = 0
     const again = rig({
@@ -382,7 +373,7 @@ describe('when the natural voice cannot be had', () => {
     again.voice.begin?.()
     await vi.advanceTimersByTimeAsync(0)
     expect(asked).toBe(1)
-    expect(again.told).toEqual([['browser', 'limit']])
+    expect(again.told).toEqual([['none', 'limit']])
   })
 
   it('tries again with the next answer after a ticket that failed for no lasting reason', async () => {
@@ -397,15 +388,15 @@ describe('when the natural voice cannot be had', () => {
     })
     r.voice.begin?.()
     await vi.advanceTimersByTimeAsync(0)
-    r.voice.speak(S1, () => {})
-    expect(r.browser.spoken).toEqual([S1])
+    const { done } = await unvoiced(r, S1)
+    expect(done).toHaveBeenCalledTimes(1)
     r.voice.begin?.()
     await vi.advanceTimersByTimeAsync(0)
     expect(asked).toBe(2)
     expect(r.sockets).toHaveLength(1)
   })
 
-  it('hands what is left of an answer to the browser’s voice when the connection drops', async () => {
+  it('shows what is left of an answer in writing when the connection drops', async () => {
     const r = rig()
     await connected(r)
     r.voice.prepare?.(S1)
@@ -419,9 +410,11 @@ describe('when the natural voice cannot be had', () => {
     await vi.advanceTimersByTimeAsync(1100)
     expect(first).toHaveBeenCalledTimes(1)
 
-    r.voice.speak(S2, () => {})
-    expect(r.browser.spoken).toEqual([S2])
-    expect(r.told.at(-1)).toEqual(['browser', 'failed'])
+    const { done, said } = await unvoiced(r, S2)
+    expect(done).toHaveBeenCalledTimes(1)
+    expect(said.at(-1)).toBe(S2.length)
+    expect(r.audio.played).toHaveLength(1)
+    expect(r.told.at(-1)).toEqual(['none', 'failed'])
   })
 
   it('does not wait for ever for audio that never comes', async () => {
@@ -431,12 +424,10 @@ describe('when the natural voice cannot be had', () => {
     const done = vi.fn()
     r.voice.speak(S1, done)
     await vi.advanceTimersByTimeAsync(3900)
-    expect(r.browser.spoken).toEqual([])
+    expect(done).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(200)
-    expect(r.browser.spoken).toEqual([S1])
-    expect(r.socket().closed).toBe(true)
-    r.browser.done[0]()
     expect(done).toHaveBeenCalledTimes(1)
+    expect(r.socket().closed).toBe(true)
   })
 
   it('does not take a passing error from the service for the end of the allowance', async () => {
@@ -444,9 +435,9 @@ describe('when the natural voice cannot be had', () => {
     await connected(r)
     r.voice.prepare?.(S1)
     r.socket().say({ error: 'input_timeout_exceeded', message: 'No text was received in time.' })
-    r.voice.speak(S1, () => {})
-    expect(r.browser.spoken).toEqual([S1])
-    expect(r.told.at(-1)).toEqual(['browser', 'failed'])
+    const { done } = await unvoiced(r, S1)
+    expect(done).toHaveBeenCalledTimes(1)
+    expect(r.told.at(-1)).toEqual(['none', 'failed'])
     r.voice.begin?.()
     await vi.advanceTimersByTimeAsync(0)
     expect(r.tickets.asked).toBe(2)
@@ -472,7 +463,7 @@ describe('when the natural voice cannot be had', () => {
     await vi.advanceTimersByTimeAsync(1100)
     expect(done).toHaveBeenCalledTimes(1)
     expect(said.at(-1)).toBe(text.length)
-    expect(r.browser.spoken).toEqual([])
+    expect(r.audio.played).toHaveLength(1)
   })
 
   it('takes a refusal from the service over the connection as the end of the natural voice for the visit', async () => {
@@ -480,9 +471,9 @@ describe('when the natural voice cannot be had', () => {
     await connected(r)
     r.voice.prepare?.(S1)
     r.socket().say({ error: 'quota_exceeded', message: 'This request exceeds your quota.' })
-    r.voice.speak(S1, () => {})
-    expect(r.browser.spoken).toEqual([S1])
-    expect(r.told.at(-1)).toEqual(['browser', 'limit'])
+    const { done } = await unvoiced(r, S1)
+    expect(done).toHaveBeenCalledTimes(1)
+    expect(r.told.at(-1)).toEqual(['none', 'limit'])
     r.voice.begin?.()
     await vi.advanceTimersByTimeAsync(0)
     expect(r.tickets.asked).toBe(1)
