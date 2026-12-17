@@ -397,7 +397,7 @@ const checks = {
       await page.goto(origin + '/#interview', { waitUntil: 'load' })
       await openAssistant(page)
       await page.locator('.cg-input').fill('What does he do?')
-      await page.locator('.cg-form button').click()
+      await page.locator('.cg-form button[type="submit"]').click()
       if (status === 200) {
         await page.waitForFunction(
           (text) => document.querySelector('.cg-msg-assistant')?.textContent.includes(text),
@@ -407,8 +407,8 @@ const checks = {
           sent[0].question === 'What does he do?' && Array.isArray(sent[0].history),
           'the request is not { question, history }',
         )
-        await page.locator('.cg-actions button', { hasText: 'End' }).click()
-        assert((await page.locator('.cg-msg').count()) === 0, 'End did not clear the conversation')
+        await page.locator('.cg-close').click()
+        assert((await page.locator('.cg-msg').count()) === 0, 'closing did not end the conversation')
       } else {
         await page.waitForSelector('.cg-alert')
         assert(
@@ -444,7 +444,7 @@ const checks = {
     assert(tickets.listen === 0, 'a listening session was asked for without a microphone')
     assert(sent.length === 0, 'a refused microphone sent a question nobody asked')
     await page.locator('.cg-input').fill('What does he do?')
-    await page.locator('.cg-form button').click()
+    await page.locator('.cg-form button[type="submit"]').click()
     await page.waitForFunction((text) => document.querySelector('.cg-msg-assistant')?.textContent.includes(text), ANSWER)
     assert((await page.locator('.cg-alert').count()) === 0, 'the notice about the microphone is still up after the next question')
     await context.close()
@@ -466,7 +466,7 @@ const checks = {
       await page.waitForTimeout(1500)
       assert(tickets.listen === asked && asked <= 4, `${mic}/${listen}: ${asked} listening sessions were asked for, then ${tickets.listen - asked} more`)
       await page.locator('.cg-input').fill('What does he do?')
-      await page.locator('.cg-form button').click()
+      await page.locator('.cg-form button[type="submit"]').click()
       await page.waitForFunction((text) => document.querySelector('.cg-msg-assistant')?.textContent.includes(text), ANSWER)
       await context.close()
     }
@@ -538,7 +538,7 @@ const checks = {
     const stop = page.getByRole('button', { name: 'Stop', exact: true })
     assert(await stop.isDisabled(), 'Stop is offered with nothing to stop')
     await page.locator('.cg-input').fill('What does he do?')
-    await page.locator('.cg-form button').click()
+    await page.locator('.cg-form button[type="submit"]').click()
     await agentState(page, 'Speaking')
 
     await stop.click()
@@ -558,7 +558,7 @@ const checks = {
     const { context, page, sent } = await agentPage({ delay: 1500 })
     await startTalking(page)
     await page.locator('.cg-input').fill('What does he do?')
-    await page.locator('.cg-form button').click()
+    await page.locator('.cg-form button[type="submit"]').click()
     await agentState(page, 'Thinking')
     await page.getByRole('button', { name: 'Stop', exact: true }).click()
     await agentState(page, 'Listening')
@@ -581,7 +581,7 @@ const checks = {
     {
       const { context, page, sent } = await agentPage({ noVoice: true })
       await page.waitForSelector('.cg-chip')
-      assert((await page.locator('.cg-start').count()) === 0, 'a browser that cannot listen is offered the microphone')
+      assert((await page.locator('.cg-start, .cg-mic').count()) === 0, 'a browser that cannot listen is offered the microphone')
       assert((await page.locator('.cg-credit').count()) === 0, 'a typed-only panel credits a voice it does not use')
       await page.locator('.cg-chip').first().click()
       await page.waitForFunction((text) => document.querySelector('.cg-msg-assistant')?.textContent.includes(text), ANSWER)
@@ -597,11 +597,11 @@ const checks = {
     const { context, page, sent } = await agentPage()
     await startTalking(page)
     await page.locator('.cg-input').fill('What does he do?')
-    await page.locator('.cg-form button').click()
+    await page.locator('.cg-form button[type="submit"]').click()
     // The stand-in voice never finishes a sentence, so the answer is still being spoken.
     await agentState(page, 'Speaking')
     await page.locator('.cg-input').fill('And before that?')
-    await page.locator('.cg-form button').click()
+    await page.locator('.cg-form button[type="submit"]').click()
     await page.waitForFunction(() => document.querySelectorAll('.cg-msg-assistant').length === 2)
     await agentState(page, 'Speaking')
 
@@ -621,9 +621,9 @@ const checks = {
   async 'an answer still arriving when the visitor switches to voice is kept'() {
     const { context, page } = await agentPage({ stallAfter: 4 })
     await page.locator('.cg-input').fill('What does he do?')
-    await page.locator('.cg-form button').click()
+    await page.locator('.cg-form button[type="submit"]').click()
     await page.waitForFunction(() => document.querySelector('.cg-msg-assistant')?.textContent.includes('He is a Senior'))
-    await page.locator('.cg-actions button', { hasText: 'Switch to voice' }).click()
+    await page.locator('.cg-mic').click()
     await page.waitForFunction(() => window.__listening() === 1)
     const kept = await page.evaluate(() => ({
       answers: [...document.querySelectorAll('.cg-msg-assistant')].map((m) => m.textContent),
@@ -729,10 +729,42 @@ const checks = {
     await context.close()
   },
 
+  async 'the microphone button turns voice on and off, minimize keeps the conversation and close ends it'() {
+    const { context, page } = await agentPage()
+    await page.locator('.cg-input').fill('What does he do?')
+    await page.locator('.cg-form button[type="submit"]').click()
+    await page.waitForFunction((text) => document.querySelector('.cg-msg-assistant')?.textContent.includes(text), ANSWER)
+    const buttons = await page.evaluate(() => [...document.querySelectorAll('.cg-actions button')].map((b) => b.textContent.trim()))
+    assert(buttons.length === 0, `the footer still has buttons: ${buttons.join(', ')}`)
+
+    const mic = page.locator('.cg-mic')
+    assert((await mic.getAttribute('aria-pressed')) === 'false', 'the microphone button says it is on before it was pressed')
+    await mic.click()
+    await agentState(page, 'Listening')
+    assert((await mic.getAttribute('aria-pressed')) === 'true', 'the microphone button does not say it is on')
+    await mic.click()
+    await agentState(page, 'Typed')
+    assert((await page.locator('.cg-msg').count()) === 2, 'turning the microphone off lost the conversation')
+
+    await page.locator('.cg-min').click()
+    await page.waitForSelector('.as-panel', { state: 'hidden' })
+    await page.locator('.as-launch').click()
+    await page.waitForSelector('.as[data-open] .as-panel', { state: 'visible' })
+    assert((await page.locator('.cg-msg').count()) === 2, 'minimizing lost the conversation')
+
+    await page.locator('.cg-close').click()
+    await page.waitForSelector('.as-panel', { state: 'hidden' })
+    await page.locator('.as-launch').click()
+    await page.waitForSelector('.as[data-open] .as-panel', { state: 'visible' })
+    assert((await page.locator('.cg-msg').count()) === 0, 'closing did not end the conversation')
+    assert((await agentStatus(page)) === 'Ready', 'after closing, the panel did not start afresh')
+    await context.close()
+  },
+
   async 'a typed answer finished while it is being typed out carries on, and is not typed out again'() {
     const { context, page } = await agentPage({ mic: 'allow', trickle: true })
     await page.locator('.cg-input').fill('What does he do?')
-    await page.locator('.cg-form button').click()
+    await page.locator('.cg-form button[type="submit"]').click()
     const lengths = []
     for (let i = 0; i < 120; i++) {
       lengths.push(await page.evaluate(() => {
@@ -751,7 +783,7 @@ const checks = {
   async 'a typed answer is typed out at reading pace, not dropped in whole'() {
     const { context, page } = await agentPage({ mic: 'allow' })
     await page.locator('.cg-input').fill('What does he do?')
-    await page.locator('.cg-form button').click()
+    await page.locator('.cg-form button[type="submit"]').click()
     await page.waitForFunction(() => (document.querySelector('.cg-msg-assistant p')?.textContent ?? '').length > 0)
     const first = await page.evaluate(() => document.querySelector('.cg-msg-assistant p').textContent)
     assert(first.length < ANSWER.length && ANSWER.startsWith(first), `the answer appeared as "${first}"`)
@@ -761,6 +793,8 @@ const checks = {
 }
 
 const ANSWER = 'He is a Senior AI Fullstack Engineer at Apex Health.'
+
+const agentStatus = (page) => page.evaluate(() => document.querySelector('.cg-state').textContent.trim())
 
 /** Waits for the agent to be in a state, and says where it was if it never gets there. */
 async function agentState(page, wanted) {

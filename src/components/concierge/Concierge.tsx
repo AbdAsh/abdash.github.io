@@ -11,7 +11,7 @@ import { canListen, createHostedRecognition, openMicrophone } from './listen'
 import { createNaturalSynthesis, primeAudio, speakingLevel } from './speak'
 import { micErrorCode, openCleanMicrophone, type CleanMicrophone } from './mic'
 import TextFallback from './TextFallback'
-import { AskForm, Avatar, Chips, CloseIcon, MicIcon, Transcript, Wave } from './parts'
+import { AskForm, Avatar, Chips, CloseIcon, MicIcon, MinimizeIcon, Transcript, Wave, type MicToggle } from './parts'
 import { suggestions } from '../../data/site'
 import './concierge.css'
 
@@ -88,16 +88,22 @@ function tracer(): ((entry: VoiceTrace) => void) | undefined {
  * speech. The microphone starts from its own button and nowhere else.
  *
  * It lives in the floating assistant (Assistant.tsx), which opens and closes it
- * and shows its state on the launcher.
+ * and shows its state on the launcher. Minimize hides it and keeps the
+ * conversation; close ends the conversation. The microphone beside the
+ * question field turns voice on, and off again to carry on in writing.
  */
 export default function Concierge({
   apiRef,
   onStatus,
+  onMinimize,
   onClose,
   note,
 }: {
   apiRef?: Ref<ConciergeApi>
   onStatus?: (status: ConciergeStatus) => void
+  /** Hides the panel; the conversation stays. */
+  onMinimize?: () => void
+  /** Hides the panel once the conversation has been ended. */
   onClose?: () => void
   /** A line under the title, in the page's language: that the agent answers in English. */
   note?: { text: string; lang: string }
@@ -435,6 +441,10 @@ export default function Concierge({
   const status =
     screen === 'voice' ? (starting ? 'Starting' : STATUS[state]) : screen === 'text' ? 'Typed' : STATUS.idle
   const faceState = screen === 'voice' ? state : 'idle'
+  /** The microphone beside the question field, where the page can listen. */
+  const mic: MicToggle | undefined = supported
+    ? { on: screen === 'voice', toggle: () => (screen === 'voice' ? toTyping() : startVoice()) }
+    : undefined
 
   return (
     <section className="cg" ref={rootRef} aria-labelledby="cg-title">
@@ -449,11 +459,27 @@ export default function Concierge({
             {status}
           </p>
         </div>
-        {onClose && (
-          <button type="button" className="cg-close" onClick={onClose} aria-label="Close">
-            <CloseIcon />
-          </button>
-        )}
+        <div className="cg-win">
+          {onMinimize && (
+            <button type="button" className="cg-min" onClick={onMinimize} aria-label="Minimize" title="Minimize">
+              <MinimizeIcon />
+            </button>
+          )}
+          {onClose && (
+            <button
+              type="button"
+              className="cg-close"
+              onClick={() => {
+                end()
+                onClose()
+              }}
+              aria-label="Close and end the conversation"
+              title="Close"
+            >
+              <CloseIcon />
+            </button>
+          )}
+        </div>
       </header>
       {note && (
         <p className="cg-lang" lang={note.lang} dir="auto">
@@ -488,7 +514,7 @@ export default function Concierge({
               )}
             </div>
             <Chips items={suggestions} onPick={startWith} />
-            <AskForm onAsk={startWith} />
+            <AskForm onAsk={startWith} mic={mic} />
           </>
         )}
 
@@ -507,7 +533,7 @@ export default function Concierge({
               }
             />
             <Chips items={suggestions} onPick={(q) => loopRef.current?.sendText(q)} />
-            <AskForm onAsk={(q) => loopRef.current?.sendText(q)} />
+            <AskForm onAsk={(q) => loopRef.current?.sendText(q)} mic={mic} />
           </>
         )}
 
@@ -522,6 +548,7 @@ export default function Concierge({
             onPartial={(text) => {
               typedPartialRef.current = text
             }}
+            mic={mic}
           />
         )}
       </div>
@@ -536,36 +563,21 @@ export default function Concierge({
             </a>
           </p>
         )}
-        {screen !== 'idle' && (
+        {screen === 'voice' && (
           <div className="cg-actions">
             {showTimer && (
               <span className="cg-timer" role="timer">
                 {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')} left
               </span>
             )}
-            {screen === 'voice' && (
-              // Always there, so the row does not shift as the agent starts and stops.
-              <button
-                type="button"
-                className="btn btn--line btn--sm"
-                onClick={stopAnswer}
-                disabled={state !== 'thinking' && state !== 'speaking'}
-              >
-                Stop
-              </button>
-            )}
-            {screen === 'voice' && (
-              <button type="button" className="btn btn--line btn--sm" onClick={toTyping}>
-                Type instead
-              </button>
-            )}
-            {screen === 'text' && supported && (
-              <button type="button" className="btn btn--line btn--sm" onClick={() => startVoice()}>
-                Switch to voice
-              </button>
-            )}
-            <button type="button" className="btn btn--line btn--sm" onClick={end}>
-              {screen === 'voice' ? 'End call' : 'End'}
+            {/* Always there while talking, so the row does not shift as the agent starts and stops. */}
+            <button
+              type="button"
+              className="btn btn--line btn--sm"
+              onClick={stopAnswer}
+              disabled={state !== 'thinking' && state !== 'speaking'}
+            >
+              Stop
             </button>
           </div>
         )}

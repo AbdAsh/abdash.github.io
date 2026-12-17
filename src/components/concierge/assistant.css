@@ -185,6 +185,22 @@ html[data-motion='reduced'] .as-panel {
   font-size: 0.8125rem;
 }
 
+/* The panel is narrow: Send is its icon, as on a phone, so the field keeps the room. */
+.as-panel .cg-form .btn {
+  justify-content: center;
+  inline-size: 48px;
+  padding: 0;
+}
+
+.as-panel .cg-form .btn span {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* The footer is one row: the credit, then what the screen can do next. */
 .as-panel .cg-actions {
   margin-inline-start: auto;

@@ -99,8 +99,15 @@ export default function Assistant() {
     api.current?.focusInput()
   }, [open])
 
+  /** Hides the panel. The conversation stays; the microphone goes off. */
   const close = useCallback(() => {
     api.current?.pause()
+    setOpen(false)
+    launcher.current?.focus()
+  }, [])
+
+  /** Hides the panel once the panel has ended the conversation. */
+  const hide = useCallback(() => {
     setOpen(false)
     launcher.current?.focus()
   }, [])
@@ -188,7 +195,8 @@ export default function Assistant() {
         <Concierge
           apiRef={api}
           onStatus={setStatus}
-          onClose={close}
+          onMinimize={close}
+          onClose={hide}
           note={lang === 'en' ? undefined : { text: s('iv.english'), lang }}
         />
       </div>
