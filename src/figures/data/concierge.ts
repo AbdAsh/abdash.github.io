@@ -1,7 +1,7 @@
 import type { Figure } from '../types'
 
 /* The voice agent on the site ("Interview my AI"). Facts from docs/superpowers/specs/2026-08-01-concierge-design.md and content.md:
-   input is ElevenLabs' realtime transcription (since 2026-12-18; the browser's Web Speech API before), output is ElevenLabs' streaming voice (SpeechSynthesis where that cannot be had); a language model answers with the dossier in context
+   input is ElevenLabs' realtime transcription (since 2026-12-18; the browser's Web Speech API before), output is ElevenLabs' streaming voice (answers are shown in writing where it cannot be had); a language model answers with the dossier in context
    (the dossier is compiled from the CV and the site); turn-taking, barge-in and silence detection are implemented in the page; there is a typed fallback. */
 const figure: Figure = {
   size: 'mini',

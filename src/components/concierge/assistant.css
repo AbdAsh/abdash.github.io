@@ -25,8 +25,8 @@
   position: relative;
   display: grid;
   place-items: center;
-  inline-size: 76px;
-  block-size: 76px;
+  inline-size: 92px;
+  block-size: 92px;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -59,8 +59,8 @@
   inset-inline-end: -3px;
   display: grid;
   place-items: center;
-  inline-size: 28px;
-  block-size: 28px;
+  inline-size: 32px;
+  block-size: 32px;
   border-radius: 50%;
   background: var(--accent);
   color: var(--on-accent);
@@ -68,8 +68,8 @@
 }
 
 .as-badge .ic {
-  inline-size: 14px;
-  block-size: 14px;
+  inline-size: 16px;
+  block-size: 16px;
   stroke-width: 2.2;
 }
 
@@ -209,6 +209,16 @@ html[data-motion='reduced'] .as-panel {
   .as[data-open] .as-launch {
     opacity: 0;
     pointer-events: none;
+  }
+
+  /* A little smaller on a phone, where it shares the corner with the page. */
+  .as-launch {
+    inline-size: 84px;
+    block-size: 84px;
+  }
+
+  .as-launch .cg-face {
+    --face: 80px !important;
   }
 
   .as-panel .cg-foot {

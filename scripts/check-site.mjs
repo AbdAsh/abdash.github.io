@@ -685,7 +685,7 @@ const checks = {
   },
 
   async 'answers are spoken in the natural voice, with the words on screen as they are said'() {
-    const { context, page, sent } = await agentPage({ speak: 'on' })
+    const { context, page, sent } = await agentPage({ voiceAuto: false })
     await startTalking(page)
     await page.evaluate(() => window.__hear('What does he do?', true))
     await page.waitForFunction(() => window.__voice?.url)
@@ -716,13 +716,16 @@ const checks = {
     await context.close()
   },
 
-  async 'where the natural voice cannot be had, the browser speaks the answer'() {
-    const { context, page } = await agentPage({ voices: [{ name: 'Samantha', lang: 'en-US', localService: true }] })
+  async 'where the voice is spent for the day, answers are shown in writing and the panel says why'() {
+    const { context, page, sent } = await agentPage({ speak: 'limit' })
     await startTalking(page)
     await page.evaluate(() => window.__hear('What does he do?', true))
-    await agentState(page, 'Speaking')
-    // The browser's voice reports no words, so the caption goes at its usual pace.
-    await page.waitForFunction(() => (document.querySelector('.cg-caret p')?.textContent ?? '').length > 3)
+    await page.waitForFunction((text) => [...document.querySelectorAll('.cg-msg-assistant')].some((m) => m.textContent.includes(text)), ANSWER)
+    await agentState(page, 'Listening')
+    const quiet = await page.locator('.cg-quiet').innerText()
+    assert(/limit for today/.test(quiet), `the panel says: "${quiet}"`)
+    assert((await page.evaluate(() => window.__voice ?? null)) === null, 'a voice connection was opened without a ticket')
+    assert(sent.length === 1, `${sent.length} requests for one question`)
     await context.close()
   },
 
@@ -788,11 +791,12 @@ async function agentState(page, wanted) {
  * partial transcript, or a committed one. `window.__listening()` counts the
  * listening sessions opened, and `window.__media.asked` the microphone prompts.
  *
- * `speak: 'on'` hands out tickets for the natural voice (its socket is
- * `window.__voice`); 'off', the default, says it is not set up, and answers are
- * spoken by a stand-in browser voice that starts a sentence and never finishes
- * it, so an answer stays "being spoken" until something interrupts it. `voices`
- * is what that browser lists, and `vendor` who it says made it.
+ * `speak` is ElevenLabs' voice: 'on' hands out tickets (its socket is
+ * `window.__voice`), 'off' and 'limit' say it is not set up or spent for the
+ * day. With `voiceAuto`, the default, the stand-in service answers each
+ * sentence with `voiceSeconds` of audio (20), so an answer stays "being spoken"
+ * for as long as a check needs; without it a check speaks for the service with
+ * `window.__voice.say`. `vendor` is who the browser says made it.
  *
  * `noVoice` takes away the audio worklet, as an old browser lacks one: no voice.
  * `stallAfter` sends the answer a word at a time and stops after that many
@@ -804,8 +808,9 @@ async function agentPage({
   delay = 0,
   stallAfter = null,
   vendor = null,
-  voices = [],
-  speak = 'off',
+  speak = 'on',
+  voiceAuto = true,
+  voiceSeconds = 20,
   trickle = false,
   noVoice = false,
 } = {}) {
@@ -815,7 +820,7 @@ async function agentPage({
   const sent = []
   const tickets = { listen: 0 }
   await page.addInitScript(
-    ({ mic, listen, answer, stallAfter, vendor, voices, trickle, noVoice }) => {
+    ({ mic, listen, answer, stallAfter, vendor, voiceAuto, voiceSeconds, trickle, noVoice }) => {
     if (vendor) Object.defineProperty(Navigator.prototype, 'vendor', { get: () => vendor })
     if (noVoice) window.AudioWorkletNode = undefined
 
@@ -837,6 +842,8 @@ async function agentPage({
         window.__sockets.push(this)
         if (url.includes('/stream-input')) {
           window.__voice = this
+          // The voice takes the connection at once, and says each sentence it is sent.
+          if (voiceAuto) setTimeout(() => this.onopen?.(), 10)
           return
         }
         window.__socket = this
@@ -855,6 +862,20 @@ async function agentPage({
         const message = JSON.parse(data)
         if (message.message_type === 'input_audio_chunk') this.chunks++
         if (typeof message.text === 'string') this.texts.push(message.text)
+        if (!voiceAuto || !this.url.includes('/stream-input') || typeof message.text !== 'string') return
+        const text = message.text
+        if (text.trim()) {
+          // Silence for the sentence, its characters timed across it. Zero bytes are 'A's in base64.
+          const chars = [...text]
+          const step = (voiceSeconds * 1000) / chars.length
+          const audio = 'A'.repeat(((voiceSeconds * 24000 * 2) / 3) * 4)
+          setTimeout(() => this.say({
+            audio,
+            alignment: { chars, charStartTimesMs: chars.map((_, i) => Math.round(i * step)), charDurationsMs: chars.map(() => Math.round(step)) },
+          }), 20)
+        } else if (text === '' && this.texts.length > 1) {
+          setTimeout(() => this.say({ isFinal: true }), 40)
+        }
       }
       close() {
         this.onclose?.()
@@ -869,28 +890,6 @@ async function agentPage({
     window.__hear = (text, final = false) =>
       window.__socket?.say({ message_type: final ? 'committed_transcript' : 'partial_transcript', text })
     window.__listening = () => window.__sockets.filter((s) => !s.url.includes('/stream-input')).length
-
-    const speaking = []
-    window.SpeechSynthesisUtterance = class {
-      constructor(text) {
-        this.text = text
-      }
-    }
-    const voice = {
-      // It starts a sentence and never finishes it, so an answer stays "being spoken".
-      speak: (utterance) => {
-        speaking.push(utterance)
-        setTimeout(() => utterance.onstart?.(), 10)
-      },
-      // A cancelled utterance fires onerror, as in a real browser.
-      cancel: () => speaking.splice(0).forEach((utterance) => utterance.onerror?.({ error: 'canceled' })),
-      getVoices: () => voices,
-      pause() {},
-      resume() {},
-      addEventListener() {},
-      removeEventListener() {},
-    }
-    Object.defineProperty(window, 'speechSynthesis', { configurable: true, get: () => voice })
 
     // `trickle`: the answer arrives a word every 40 ms, and is then complete, as a real one does.
     if (trickle) {
@@ -935,13 +934,13 @@ async function agentPage({
       }
     }
     },
-    { mic, listen, answer: ANSWER, stallAfter, vendor, voices, trickle, noVoice },
+    { mic, listen, answer: ANSWER, stallAfter, vendor, voiceAuto, voiceSeconds, trickle, noVoice },
   )
-  await page.route('**/concierge-speak', (route) =>
-    speak === 'on'
-      ? route.fulfill({ status: 200, headers: cors, json: { token: 'sutkn_voice', voiceId: 'voice-check', model: 'eleven_flash_v2_5' } })
-      : route.fulfill({ status: 503, headers: cors, json: { error: 'The natural voice is not set up.', reason: 'off' } }),
-  )
+  await page.route('**/concierge-speak', (route) => {
+    if (speak === 'off') return route.fulfill({ status: 503, headers: cors, json: { error: 'The natural voice is not set up.', reason: 'off' } })
+    if (speak === 'limit') return route.fulfill({ status: 429, headers: cors, json: { error: 'The natural voice has reached its limit for today.', reason: 'site' } })
+    return route.fulfill({ status: 200, headers: cors, json: { token: 'sutkn_voice', voiceId: 'voice-check', model: 'eleven_flash_v2_5' } })
+  })
   await page.route('**/concierge-listen', (route) => {
     tickets.listen++
     if (listen === 'off') return route.fulfill({ status: 503, headers: cors, json: { error: 'Hosted listening is not set up.', reason: 'off' } })

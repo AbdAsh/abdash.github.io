@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { askConcierge, ConciergeError, type Turn } from './ask'
 import {
-  createBrowserSynthesis,
   createVoiceLoop,
   RecognitionError,
   type VoiceLoop,
@@ -108,6 +107,8 @@ export default function Concierge({
   const [messages, setMessages] = useState<Turn[]>([])
   const [pending, setPending] = useState<string | undefined>()
 
+  /** Why answers are shown in writing without a voice, when that lasts the visit. */
+  const [silent, setSilent] = useState<string | null>(null)
   /** The microphone is being opened: the browser may be asking the visitor. */
   const [starting, setStarting] = useState(false)
 
@@ -307,10 +308,20 @@ export default function Concierge({
           )
         },
         onTrace: tracer(),
-        // ElevenLabs hears, through the cleaned microphone, and speaks. Where its
-        // voice cannot be had (today's allowance spent), the browser's says the answer.
+        // ElevenLabs hears, through the cleaned microphone, and speaks. There is
+        // no other voice: where it cannot be had, answers are shown in writing.
         createRecognition: () => createHostedRecognition({ microphone: () => openMicrophone(micRef.current?.stream) }),
-        createSynthesis: () => createNaturalSynthesis({ fallback: () => createBrowserSynthesis() }),
+        createSynthesis: () =>
+          createNaturalSynthesis({
+            onVoice: (which, why) =>
+              setSilent(
+                which === 'none' && why === 'limit'
+                  ? 'The voice has reached its limit for today, so answers are shown in writing.'
+                  : which === 'none' && why === 'off'
+                    ? 'The voice is not available, so answers are shown in writing.'
+                    : null,
+              ),
+          }),
       })
 
       loop.onState((next) => {
@@ -449,6 +460,8 @@ export default function Concierge({
           {note.text}
         </p>
       )}
+
+      {silent && screen === 'voice' && <p className="cg-quiet">{silent}</p>}
 
       {/* The typed screen shows its own errors, beside the turn that caused them. */}
       {error && (

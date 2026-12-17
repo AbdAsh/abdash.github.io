@@ -73,6 +73,14 @@
   outline-offset: 2px;
 }
 
+/* Why the answers have no voice, when the voice is spent for the day. */
+.cg-quiet {
+  padding: 8px 16px;
+  border-block-end: 1px solid var(--line);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
 /* On a page not in English, one line says the agent answers in English. */
 .cg-lang {
   padding: 8px 16px;

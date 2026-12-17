@@ -13,10 +13,10 @@
  * sentence's turn (`speak`). The audio comes with the time each character is
  * said, so the captions can show the words as they are heard.
  *
- * Where the natural voice cannot be had (not set up, the day's allowance
- * spent, the connection lost, audio that never comes) the sentence is spoken
- * by the browser's voice instead, and the panel is told so it can say whose
- * voice it is.
+ * There is no other voice (the owner, 2026-12-18: the browser's are too
+ * robotic). Where this one cannot be had (not set up, the day's allowance
+ * spent, the connection lost, audio that never comes) the sentence is shown in
+ * writing without a voice, and the panel is told so it can say why.
  */
 
 import type { SocketLike } from './listen'
@@ -162,10 +162,8 @@ export interface NaturalOptions {
   ticket?: () => Promise<SpeakTicket>
   socket?: (url: string) => SocketLike
   audio?: () => AudioOut
-  /** The browser's voice, for whatever the natural one cannot say. */
-  fallback: () => SynthesisBackend
-  /** Whose voice is speaking, and why it is the browser's when it is. */
-  onVoice?: (which: 'natural' | 'browser', why?: SpeakCode) => void
+  /** Whether answers are being spoken, and why not when they are not. */
+  onVoice?: (which: 'natural' | 'none', why?: SpeakCode) => void
 }
 
 /** A piece of audio, as it came, with the timing of each of its letters (not spaces). */
@@ -196,7 +194,8 @@ interface Sentence {
    *  becomes a count of characters. */
   ends: number[]
   turn: Turn | null
-  handedOver: boolean
+  /** Shown in writing, without a voice. */
+  unvoiced: boolean
 }
 
 /**
@@ -230,13 +229,11 @@ interface Answer {
 
 const isLetter = (c: string) => !/\s/.test(c)
 
-export function createNaturalSynthesis(opts: NaturalOptions): SynthesisBackend {
+export function createNaturalSynthesis(opts: NaturalOptions = {}): SynthesisBackend {
   const getTicket = opts.ticket ?? (() => fetchSpeakTicket())
   const makeSocket = opts.socket ?? ((url: string) => new WebSocket(url) as unknown as SocketLike)
   const makeAudio = opts.audio ?? webAudioOut
 
-  let fallback: SynthesisBackend | null = null
-  const browser = () => (fallback ??= opts.fallback())
   let audio: AudioOut | null = null
   const out = () => (audio ??= makeAudio())
 
@@ -245,7 +242,7 @@ export function createNaturalSynthesis(opts: NaturalOptions): SynthesisBackend {
   let answer: Answer | null = null
   let voiceTold: string | null = null
 
-  function tell(which: 'natural' | 'browser', why?: SpeakCode): void {
+  function tell(which: 'natural' | 'none', why?: SpeakCode): void {
     const key = `${which}:${why ?? ''}`
     if (key === voiceTold) return
     voiceTold = key
@@ -275,7 +272,7 @@ export function createNaturalSynthesis(opts: NaturalOptions): SynthesisBackend {
     }
     if (disabled) {
       a.failed = true
-      tell('browser', disabled)
+      tell('none', disabled)
       return a
     }
     getTicket().then(
@@ -396,7 +393,7 @@ export function createNaturalSynthesis(opts: NaturalOptions): SynthesisBackend {
     if (a.failed) return
     a.failed = true
     if (why === 'off' || why === 'limit') disabled = why
-    tell('browser', why)
+    tell('none', why)
     closeSocket(a)
     for (const s of a.sentences) if (s.turn && !s.turn.over) follow(a, s)
   }
@@ -419,14 +416,14 @@ export function createNaturalSynthesis(opts: NaturalOptions): SynthesisBackend {
 
   /**
    * Works out where a sentence whose turn it is stands: done once its last
-   * letter has been heard, the browser's to say if none of its audio came and
-   * none will, and otherwise waiting, with a limit on how long.
+   * letter has been heard, shown in writing if none of its audio came and none
+   * will, and otherwise waiting, with a limit on how long.
    */
   function follow(a: Answer, s: Sentence): void {
     const turn = s.turn
     if (!turn || turn.over) return
     const have = Math.min(a.received, s.to) - s.from
-    if (have <= 0 && s.to > s.from && finished(a)) return handOver(s)
+    if (have <= 0 && s.to > s.from && finished(a)) return unvoice(s)
     const whole = a.received >= s.to
     const lastLetter = Math.min(a.received, s.to) - 1
     if (whole || finished(a)) {
@@ -459,13 +456,17 @@ export function createNaturalSynthesis(opts: NaturalOptions): SynthesisBackend {
     )
   }
 
-  function handOver(s: Sentence): void {
+  /** A sentence with no voice: on screen whole, and over, on the next tick. */
+  function unvoice(s: Sentence): void {
     const turn = s.turn
     if (!turn || turn.over) return
     turn.over = true
     clearTurn(s)
-    s.handedOver = true
-    browser().speak(s.text, turn.onDone, turn.onProgress)
+    s.unvoiced = true
+    setTimeout(() => {
+      turn.onProgress?.(s.text.length)
+      turn.onDone()
+    }, 0)
   }
 
   function clearTurn(s: Sentence): void {
@@ -504,7 +505,7 @@ export function createNaturalSynthesis(opts: NaturalOptions): SynthesisBackend {
       at += ch.length
       if (isLetter(ch)) ends.push(at)
     }
-    const s: Sentence = { text, from: a.letters, to: a.letters + ends.length, ends, turn: null, handedOver: false }
+    const s: Sentence = { text, from: a.letters, to: a.letters + ends.length, ends, turn: null, unvoiced: false }
     a.letters = s.to
     a.sentences.push(s)
     send(a, { text: `${text} `, flush: true })
@@ -520,9 +521,9 @@ export function createNaturalSynthesis(opts: NaturalOptions): SynthesisBackend {
       const turn = s.turn
       if (!turn) continue
       clearTurn(s)
-      if (!turn.over && !s.handedOver) {
+      if (!turn.over && !s.unvoiced) {
         turn.over = true
-        // Reported as over, as the browser's voice reports a cancelled sentence.
+        // Reported as over, so nothing waits on a sentence that will not be heard.
         turn.onDone()
       }
     }
@@ -547,14 +548,14 @@ export function createNaturalSynthesis(opts: NaturalOptions): SynthesisBackend {
       const a = answer
       const s = a.sentences.find((x) => !x.turn && x.text === text) ?? addSentence(a, text)
       s.turn = { onDone, onProgress, said: 0, ticker: null, doneTimer: null, stallTimer: null, over: false }
-      // Nothing of it came, and nothing will: the browser says it.
-      if (a.failed && a.received <= s.from && s.to > s.from) return handOver(s)
+      // Nothing of it came, and nothing will: it is shown without a voice.
+      if (a.failed && a.received <= s.from && s.to > s.from) return unvoice(s)
       if (!a.playing) {
         try {
           a.cursor = out().now()
         } catch {
           fail(a, 'failed')
-          return handOver(s)
+          return unvoice(s)
         }
         a.playing = true
         schedule(a)
@@ -565,11 +566,6 @@ export function createNaturalSynthesis(opts: NaturalOptions): SynthesisBackend {
     cancel() {
       if (answer) drop(answer)
       answer = null
-      try {
-        browser().cancel()
-      } catch {
-        // No browser voice to quiet.
-      }
     },
   }
 }
