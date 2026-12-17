@@ -129,14 +129,20 @@ registerProcessor('pcm-chunks', PcmChunks)
  * engine that will not connect a microphone to a context at another rate gets
  * its own rate, which the service also takes.
  *
- * Echo cancellation is asked for, as the browser's recogniser has it. The loop's
- * own guard against hearing its voice still applies on top.
+ * Noise suppression and echo cancellation are asked for (see mic.ts). The
+ * loop's own guard against hearing its voice still applies on top.
  */
-export async function openMicrophone(): Promise<Microphone> {
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-  })
-  const release = () => stream.getTracks().forEach((track) => track.stop())
+export async function openMicrophone(shared?: MediaStream): Promise<Microphone> {
+  // The voice session's cleaned microphone where there is one: it belongs to
+  // the session, which stops it. Otherwise one of its own, as clean.
+  const stream =
+    shared ??
+    (await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    }))
+  const release = () => {
+    if (!shared) stream.getTracks().forEach((track) => track.stop())
+  }
 
   let context: AudioContext
   let source: MediaStreamAudioSourceNode

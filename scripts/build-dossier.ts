@@ -278,10 +278,11 @@ function build(): string {
   w()
   w(
     'The concierge you are speaking to now is one of the seven. Its voice loop — turn-taking, ' +
-      'barge-in, silence detection and interrupt handling — is implemented directly against the ' +
-      "browser's Web Speech API rather than bought from a hosted voice platform. Where a visitor's " +
-      "browser cannot reach its own speech service, ElevenLabs' realtime transcription does the " +
-      'listening instead; the rest of the loop is the same.',
+      'barge-in, silence detection and interrupt handling — is implemented directly in the page ' +
+      "rather than bought from a hosted voice platform. It listens through the browser's Web Speech " +
+      "API, or through ElevenLabs' realtime transcription where a visitor's browser cannot reach its " +
+      'own speech service, and it speaks in an ElevenLabs voice, falling back to the browser’s own. ' +
+      'It sits in the corner of every page of the site.',
   )
   w()
 

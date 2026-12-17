@@ -395,11 +395,7 @@ const checks = {
         })
       })
       await page.goto(origin + '/#interview', { waitUntil: 'load' })
-      await page.evaluate(() =>
-        document.querySelector('.agent').scrollIntoView({ block: 'center', behavior: 'instant' }),
-      )
-      // The agent is the one island on the page; it hydrates when it comes into view.
-      await page.waitForFunction(() => document.querySelector('astro-island:not([ssr])') !== null)
+      await openAssistant(page)
       await page.locator('.cg-input').fill('What does he do?')
       await page.locator('.cg-form button').click()
       if (status === 200) {
@@ -598,14 +594,15 @@ const checks = {
       await context.close()
     }
     for (const [voices, claim, wrong] of [
-      [[{ name: 'Samantha', lang: 'en-US', localService: true }], /generated on your device/, /sent to its provider to be spoken/],
+      [[{ name: 'Samantha', lang: 'en-US', localService: true }], /by a voice on your device/, /provider, which is sent/],
       // Chrome on Linux with no speech engine: recorded, every voice it lists is an online one.
-      [[{ name: 'Google US English', lang: 'en-US', localService: false }], /sent to its provider to be spoken/, /generated on your device/],
+      [[{ name: 'Google US English', lang: 'en-US', localService: false }], /provider, which is sent the text/, /a voice on your device/],
     ]) {
       const { context, page } = await agentPage({ mic: 'allow', voices })
       await page.waitForSelector('.cg-start')
       const note = await page.locator('.cg-note').innerText()
       assert(claim.test(note) && !wrong.test(note), `with ${voices[0].name}, the note says: "${note}"`)
+      assert(/ElevenLabs voice, so their text goes to ElevenLabs/.test(note), `the note does not say who speaks the answers: "${note}"`)
       await context.close()
     }
   },
@@ -672,6 +669,105 @@ const checks = {
     assert(sent.every((body) => body.question === sent[0].question), 'a different question was sent')
     await context.close()
   },
+
+  async 'the agent waits in the corner of every page, and the Interview card opens it'() {
+    for (const [path, side] of [
+      ['/', 'right'],
+      ['/ar/', 'left'],
+    ]) {
+      const { context, page, problems } = await open(path)
+      await page.waitForSelector('.as[data-ready]')
+      const box = await page.locator('.as-launch').boundingBox()
+      const width = page.viewportSize().width
+      const inCorner = side === 'right' ? box.x + box.width > width - 60 : box.x < 60
+      assert(inCorner, `${path}: the launcher is at x=${Math.round(box.x)}, not in the bottom ${side} corner`)
+      assert(!(await page.locator('.as-panel').isVisible()), `${path}: the panel is open before anyone asked`)
+
+      await page.evaluate(() => document.querySelector('.call').scrollIntoView({ block: 'center', behavior: 'instant' }))
+      await page.locator('[data-assistant="text"]').click()
+      await page.waitForSelector('.as[data-open] .as-panel', { state: 'visible' })
+      await page.waitForFunction(() => document.activeElement?.classList.contains('cg-input'))
+      if (path === '/ar/') {
+        const note = await page.locator('.cg-lang').innerText()
+        assert(/بالإنجليزية/.test(note), `${path}: the panel does not say the agent answers in English: "${note}"`)
+      }
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('.as-panel', { state: 'hidden' })
+      assert(
+        await page.evaluate(() => document.activeElement?.classList.contains('as-launch')),
+        `${path}: closing did not hand focus back to the launcher`,
+      )
+      assert(problems.length === 0, `${path}: ${problems.join('; ')}`)
+      await context.close()
+    }
+  },
+
+  async 'answers are spoken in the natural voice, with the words on screen as they are said'() {
+    const { context, page, sent } = await agentPage({ mic: 'allow', speak: 'on' })
+    await page.locator('.cg-start').click()
+    await page.waitForFunction(() => window.__mic.starts === 1)
+    await page.evaluate(() => window.__mic.hear([['what does he do', 0.96, true]]))
+    await page.waitForFunction(() => window.__voice?.url)
+    const url = new URL(await page.evaluate(() => window.__voice.url))
+    assert(url.host === 'api.elevenlabs.io', `the voice connected to ${url.host}`)
+    assert(url.pathname === '/v1/text-to-speech/voice-check/stream-input', `the voice connected to ${url.pathname}`)
+    assert(url.searchParams.get('single_use_token') === 'sutkn_voice', 'the voice was not opened with its ticket')
+
+    await page.evaluate(() => window.__voice.open())
+    await page.waitForFunction((answer) => window.__voice.texts.join('').includes(answer), ANSWER)
+    // ElevenLabs speaks the answer: three seconds of it, its characters timed across them.
+    await page.evaluate((message) => window.__voice.say(message), voiceAudio(ANSWER + ' ', 3))
+    await agentState(page, 'Speaking')
+    await page.waitForTimeout(1200)
+    const midway = await page.evaluate(() => document.querySelector('.cg-caret p')?.textContent ?? '')
+    assert(
+      midway.length > 5 && midway.length < ANSWER.length && ANSWER.startsWith(midway),
+      `a second into the answer the screen shows "${midway}"`,
+    )
+    await page.evaluate(() => {
+      window.__voice.say({ isFinal: true })
+      window.__voice.close()
+    })
+    await agentState(page, 'Listening')
+    const answers = await page.evaluate(() => [...document.querySelectorAll('.cg-msg-assistant')].map((m) => m.textContent))
+    assert(answers.length === 1 && answers[0].includes(ANSWER), `the transcript holds ${JSON.stringify(answers)}`)
+    assert(sent.length === 1, `${sent.length} requests for one question`)
+    assert(/ElevenLabs voice/.test(await page.locator('.cg-note').innerText()), 'the note does not say who speaks the answers')
+    await context.close()
+  },
+
+  async 'where the natural voice cannot be had, the browser speaks and the note says so'() {
+    const { context, page } = await agentPage({ mic: 'allow', voices: [{ name: 'Samantha', lang: 'en-US', localService: true }] })
+    await page.locator('.cg-start').click()
+    await page.waitForFunction(() => window.__mic.starts === 1)
+    await page.evaluate(() => window.__mic.hear([['what does he do', 0.96, true]]))
+    await agentState(page, 'Speaking')
+    const note = await page.locator('.cg-note').innerText()
+    assert(/Answers are spoken by a voice on your device/.test(note), `the note says: "${note}"`)
+    // The browser's voice reports no words, so the caption goes at its usual pace.
+    await page.waitForFunction(() => (document.querySelector('.cg-caret p')?.textContent ?? '').length > 3)
+    await context.close()
+  },
+
+  async 'a microphone refused at the browser prompt moves to typing before anything listens'() {
+    const { context, page } = await agentPage({ mic: 'allow', media: 'deny' })
+    await page.locator('.cg-start').click()
+    await agentState(page, 'Typed')
+    assert(/microphone/i.test(await page.locator('.cg-alert').first().innerText()), 'nothing says the microphone was refused')
+    assert((await page.evaluate(() => window.__mic.starts)) === 0, 'recognition started without a microphone')
+    await context.close()
+  },
+
+  async 'a typed answer is typed out at reading pace, not dropped in whole'() {
+    const { context, page } = await agentPage({ mic: 'allow' })
+    await page.locator('.cg-input').fill('What does he do?')
+    await page.locator('.cg-form button').click()
+    await page.waitForFunction(() => (document.querySelector('.cg-msg-assistant p')?.textContent ?? '').length > 0)
+    const first = await page.evaluate(() => document.querySelector('.cg-msg-assistant p').textContent)
+    assert(first.length < ANSWER.length && ANSWER.startsWith(first), `the answer appeared as "${first}"`)
+    await page.waitForFunction((text) => document.querySelector('.cg-msg-assistant')?.textContent.includes(text), ANSWER)
+    await context.close()
+  },
 }
 
 const ANSWER = 'He is a Senior AI Fullstack Engineer at Apex Health.'
@@ -719,13 +815,22 @@ async function agentState(page, wanted) {
  * answer when it is not set up, or 'on', a token, a microphone made of silence,
  * and a stand-in socket. `window.__socket.say(message)` speaks for the service.
  */
-async function agentPage({ mic, delay = 0, stallAfter = null, vendor = null, voices = [], hosted = 'off' }) {
+async function agentPage({
+  mic,
+  delay = 0,
+  stallAfter = null,
+  vendor = null,
+  voices = [],
+  hosted = 'off',
+  speak = 'off',
+  media = 'allow',
+}) {
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type' }
   const context = await browser.newContext(DESKTOP)
   const page = await context.newPage()
   const sent = []
   await page.addInitScript(
-    ({ mode, answer, stallAfter, vendor, voices }) => {
+    ({ mode, answer, stallAfter, vendor, voices, media }) => {
     if (vendor) Object.defineProperty(Navigator.prototype, 'vendor', { get: () => vendor })
     const state = {
       starts: 0,
@@ -771,15 +876,26 @@ async function agentPage({ mic, delay = 0, stallAfter = null, vendor = null, voi
 
     // Hosted listening: a microphone that hears silence, and a socket that
     // records what it is sent and says what a check tells it to.
-    navigator.mediaDevices.getUserMedia = async () => new AudioContext().createMediaStreamDestination().stream
+    // `media: 'deny'` refuses the microphone at the browser's own prompt, before any recogniser starts.
+    navigator.mediaDevices.getUserMedia = async () => {
+      if (media === 'deny') throw new DOMException('Permission denied', 'NotAllowedError')
+      return new AudioContext().createMediaStreamDestination().stream
+    }
+    window.__sockets = []
     window.WebSocket = class {
       constructor(url) {
         this.url = url
         this.chunks = 0
-        window.__socket = this
+        this.texts = []
+        window.__sockets.push(this)
+        // The natural voice has its own socket; `__socket` stays the listening one.
+        if (!url.includes('/stream-input')) window.__socket = this
+        else window.__voice = this
       }
       send(data) {
-        if (JSON.parse(data).message_type === 'input_audio_chunk') this.chunks++
+        const message = JSON.parse(data)
+        if (message.message_type === 'input_audio_chunk') this.chunks++
+        if (typeof message.text === 'string') this.texts.push(message.text)
       }
       close() {
         this.onclose?.()
@@ -835,7 +951,12 @@ async function agentPage({ mic, delay = 0, stallAfter = null, vendor = null, voi
       }
     }
     },
-    { mode: mic, answer: ANSWER, stallAfter, vendor, voices },
+    { mode: mic, answer: ANSWER, stallAfter, vendor, voices, media },
+  )
+  await page.route('**/concierge-speak', (route) =>
+    speak === 'on'
+      ? route.fulfill({ status: 200, headers: cors, json: { token: 'sutkn_voice', voiceId: 'voice-check', model: 'eleven_flash_v2_5' } })
+      : route.fulfill({ status: 503, headers: cors, json: { error: 'The natural voice is not set up.', reason: 'off' } }),
   )
   await page.route('**/concierge-listen', (route) =>
     hosted === 'on'
@@ -856,10 +977,29 @@ async function agentPage({ mic, delay = 0, stallAfter = null, vendor = null, voi
     })
   })
   await page.goto(origin + '/#interview', { waitUntil: 'load' })
-  await page.evaluate(() => document.querySelector('.agent').scrollIntoView({ block: 'center', behavior: 'instant' }))
-  // The agent is the one island on the page; it hydrates when it comes into view.
-  await page.waitForFunction(() => document.querySelector('astro-island:not([ssr])') !== null)
+  await openAssistant(page)
   return { context, page, sent }
+}
+
+/** Opens the agent from its launcher in the corner, once it has loaded. */
+async function openAssistant(page) {
+  await page.waitForSelector('.as[data-ready]')
+  await page.locator('.as-launch').click()
+  await page.waitForSelector('.as[data-open] .as-panel', { state: 'visible' })
+}
+
+/** One audio message from the natural voice: `seconds` of silence, with `text`'s characters spread over it. */
+function voiceAudio(text, seconds) {
+  const chars = [...text]
+  const step = (seconds * 1000) / chars.length
+  return {
+    audio: Buffer.alloc(Math.round(seconds * 24000) * 2).toString('base64'),
+    alignment: {
+      chars,
+      charStartTimesMs: chars.map((_, i) => Math.round(i * step)),
+      charDurationsMs: chars.map(() => Math.round(step)),
+    },
+  }
 }
 
 let failed = 0
