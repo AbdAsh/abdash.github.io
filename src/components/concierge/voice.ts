@@ -63,6 +63,13 @@ export interface RecognitionBackend {
   start(): void
   stop(): void
   abort(): void
+  /**
+   * How long a pause ends the visitor's turn with this recogniser, where that is
+   * not the loop's own `silenceMs`: after interim text, and after a final. A
+   * recogniser that reports partial text only every second or so needs longer
+   * after it, or a pause between two reports is taken for the end of the turn.
+   */
+  pace?: { afterInterim: number; afterFinal: number }
   onresult: ((e: RecognitionEvent) => void) | null
   onend: (() => void) | null
   onerror: ((e: { error: string }) => void) | null
@@ -492,9 +499,11 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
     }
   }
 
-  function armSilenceTimer(): void {
+  /** Waits out a pause after the latest result: a final one, or text still being heard. */
+  function armSilenceTimer(final = false): void {
     clearSilenceTimer()
-    silenceTimer = setTimeout(endVisitorTurn, silenceMs)
+    const pace = recognition?.pace
+    silenceTimer = setTimeout(endVisitorTurn, pace ? (final ? pace.afterFinal : pace.afterInterim) : silenceMs)
   }
 
   function getSynthesis(): SynthesisBackend {
@@ -753,7 +762,7 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
       if (!key || seenFinals.has(key)) {
         // Duplicate delivery of one utterance — common around session restarts.
         // Still counts as activity, so keep the silence timer alive.
-        armSilenceTimer()
+        armSilenceTimer(true)
         return trace(e, 'repeat')
       }
       seenFinals.add(key)
@@ -766,7 +775,7 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
     }
 
     trace(e, 'visitor', heard === text ? undefined : heard)
-    armSilenceTimer()
+    armSilenceTimer(final)
   }
 
   /* ── turns ────────────────────────────────────────────────────────────── */
@@ -913,7 +922,7 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
       interim = text
     }
     emitTranscript(isFinal)
-    armSilenceTimer()
+    armSilenceTimer(isFinal)
   }
 
   /* ── public surface ───────────────────────────────────────────────────── */

@@ -23,6 +23,21 @@ export const LISTEN_ENDPOINT = 'https://jayflvpyrdvqhmftiokp.supabase.co/functio
 const REALTIME_URL = 'wss://api.elevenlabs.io/v1/speech-to-text/realtime'
 const DEFAULT_MODEL = 'scribe_v2_realtime'
 
+/**
+ * When a turn is over, with this service.
+ *
+ * Measured on the live site on 2026-12-17: for a 2.3 s question the partials
+ * came 1.6 s and 2.6 s after the visitor began, and the commit 1.75 s after
+ * they stopped, at the service's default of 1.5 s of quiet. The loop's 0.9 s
+ * after a partial closed the turn in the gap between the two partials. So: the
+ * service commits after `COMMIT_AFTER_SECS` of quiet, close to the 0.9 s the
+ * loop waits with Chrome's recogniser, and the loop waits out two seconds after
+ * a partial but only a moment after a commit, which already means the visitor
+ * has stopped.
+ */
+const COMMIT_AFTER_SECS = '0.8'
+const PACE = { afterInterim: 2000, afterFinal: 300 }
+
 export interface ListenTicket {
   token: string
   model: string
@@ -245,7 +260,7 @@ export function createHostedRecognition(opts: HostedOptions = {}): RecognitionBa
   /** Bumped by abort, so an attempt still on its way knows it is not wanted. */
   let generation = 0
 
-  const backend: RecognitionBackend = { start, stop, abort, onresult: null, onend: null, onerror: null }
+  const backend: RecognitionBackend = { start, stop, abort, pace: PACE, onresult: null, onend: null, onerror: null }
 
   function fail(s: Session, code: string): void {
     if (s.reported || s.ended) return
@@ -321,6 +336,7 @@ export function createHostedRecognition(opts: HostedOptions = {}): RecognitionBa
       token: ticket.token,
       audio_format: `pcm_${mic.sampleRate}`,
       commit_strategy: 'vad',
+      vad_silence_threshold_secs: COMMIT_AFTER_SECS,
       language_code: language,
     })
 
