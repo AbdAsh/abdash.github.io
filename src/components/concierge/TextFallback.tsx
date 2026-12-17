@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { askConcierge, ConciergeError, type Turn } from './ask'
-import { AskForm, Chips, Transcript } from './parts'
+import { AskForm, Chips, Transcript, type MicToggle } from './parts'
 
 /**
  * The typed concierge.
@@ -18,6 +18,7 @@ export default function TextFallback({
   initialQuestion,
   onQuestion,
   onPartial,
+  mic,
 }: {
   messages: Turn[]
   setMessages: (update: (prev: Turn[]) => Turn[]) => void
@@ -28,6 +29,8 @@ export default function TextFallback({
   onQuestion?: () => void
   /** The part of an answer that has arrived so far; empty once it is finished or gone. */
   onPartial?: (text: string) => void
+  /** The microphone beside the question field, where the page can listen. */
+  mic?: MicToggle
 }) {
   const [partial, setPartial] = useState('')
   const [busy, setBusy] = useState(false)
@@ -119,7 +122,7 @@ export default function TextFallback({
         }
       />
       <Chips items={suggestions} onPick={(q) => void ask(q)} disabled={busy} />
-      <AskForm onAsk={(q) => void ask(q)} busy={busy} autoFocus={autoFocus} />
+      <AskForm onAsk={(q) => void ask(q)} busy={busy} autoFocus={autoFocus} mic={mic} />
     </>
   )
 }

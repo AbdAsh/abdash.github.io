@@ -40,6 +40,14 @@ export function SendIcon() {
   )
 }
 
+export function MinimizeIcon() {
+  return (
+    <Glyph>
+      <path d="M5 12h14" />
+    </Glyph>
+  )
+}
+
 export function CloseIcon() {
   return (
     <Glyph>
@@ -270,15 +278,26 @@ export function Chips({
   )
 }
 
-/** A typed question. Present on every screen, because not everyone can or wants to talk. */
+/** The microphone, beside the question field: on to talk, off to carry on in writing. */
+export interface MicToggle {
+  on: boolean
+  toggle: () => void
+}
+
+/**
+ * A typed question. Present on every screen, because not everyone can or wants
+ * to talk. Where the page can listen, the microphone sits beside it.
+ */
 export function AskForm({
   onAsk,
   busy = false,
   autoFocus = false,
+  mic,
 }: {
   onAsk: (question: string) => void
   busy?: boolean
   autoFocus?: boolean
+  mic?: MicToggle
 }) {
   const [draft, setDraft] = useState('')
   const input = useId()
@@ -309,6 +328,18 @@ export function AskForm({
           autoFocus={autoFocus}
           disabled={busy}
         />
+        {mic && (
+          <button
+            type="button"
+            className="cg-mic"
+            aria-pressed={mic.on}
+            aria-label={mic.on ? 'Turn the microphone off and carry on in writing' : 'Talk instead of typing'}
+            title={mic.on ? 'Microphone on' : 'Talk'}
+            onClick={mic.toggle}
+          >
+            <MicIcon />
+          </button>
+        )}
         <button className="btn" type="submit" disabled={busy || !draft.trim()}>
           <span>{busy ? 'Sending' : 'Send'}</span>
           <SendIcon />
