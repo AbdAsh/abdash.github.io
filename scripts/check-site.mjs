@@ -758,6 +758,25 @@ const checks = {
     await context.close()
   },
 
+  async 'a typed answer finished while it is being typed out carries on, and is not typed out again'() {
+    const { context, page } = await agentPage({ mic: 'allow', trickle: true })
+    await page.locator('.cg-input').fill('What does he do?')
+    await page.locator('.cg-form button').click()
+    const lengths = []
+    for (let i = 0; i < 120; i++) {
+      lengths.push(await page.evaluate(() => {
+        const p = [...document.querySelectorAll('.cg-msg-assistant p')].at(-1)
+        return p && !p.classList.contains('cg-dots') ? p.textContent.length : 0
+      }))
+      if (lengths.at(-1) === ANSWER.length) break
+      await page.waitForTimeout(25)
+    }
+    const shrank = lengths.findIndex((n, i) => i > 0 && n < lengths[i - 1])
+    assert(shrank === -1, `the answer went from ${lengths[shrank - 1]} to ${lengths[shrank]} characters on screen`)
+    assert(lengths.at(-1) === ANSWER.length, `the answer ended at ${lengths.at(-1)} of ${ANSWER.length} characters`)
+    await context.close()
+  },
+
   async 'a typed answer is typed out at reading pace, not dropped in whole'() {
     const { context, page } = await agentPage({ mic: 'allow' })
     await page.locator('.cg-input').fill('What does he do?')
@@ -824,13 +843,14 @@ async function agentPage({
   hosted = 'off',
   speak = 'off',
   media = 'allow',
+  trickle = false,
 }) {
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type' }
   const context = await browser.newContext(DESKTOP)
   const page = await context.newPage()
   const sent = []
   await page.addInitScript(
-    ({ mode, answer, stallAfter, vendor, voices, media }) => {
+    ({ mode, answer, stallAfter, vendor, voices, media, trickle }) => {
     if (vendor) Object.defineProperty(Navigator.prototype, 'vendor', { get: () => vendor })
     const state = {
       starts: 0,
@@ -930,6 +950,28 @@ async function agentPage({
     }
     Object.defineProperty(window, 'speechSynthesis', { configurable: true, get: () => voice })
 
+    // `trickle`: the answer arrives a word every 40 ms, and is then complete, as a real one does.
+    if (trickle) {
+      const real = window.fetch.bind(window)
+      window.fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : input.url
+        if (!url.endsWith('/concierge-turn')) return real(input, init)
+        const words = answer.match(/\S+\s*/g)
+        const encoder = new TextEncoder()
+        const body = new ReadableStream({
+          async start(controller) {
+            for (const word of words) {
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify(word)}\n\n`))
+              await new Promise((done) => setTimeout(done, 40))
+            }
+            controller.enqueue(encoder.encode('data: [DONE]\n\n'))
+            controller.close()
+          },
+        })
+        return Promise.resolve(new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } }))
+      }
+    }
+
     if (stallAfter !== null) {
       const real = window.fetch.bind(window)
       const net = { sent: [], aborted: false }
@@ -951,7 +993,7 @@ async function agentPage({
       }
     }
     },
-    { mode: mic, answer: ANSWER, stallAfter, vendor, voices, media },
+    { mode: mic, answer: ANSWER, stallAfter, vendor, voices, media, trickle },
   )
   await page.route('**/concierge-speak', (route) =>
     speak === 'on'

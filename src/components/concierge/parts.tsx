@@ -93,9 +93,11 @@ export function Wave() {
  * With nothing to show it renders `empty` instead, so the panel never
  * collapses to a blank box.
  *
- * The answer being written and the message it becomes are the same element
- * (both are keyed by the place the message will take), so it carries on
- * typing out across the moment it is finished.
+ * The answer being written and the message it becomes are the same element:
+ * both are in one list, keyed by the place the message will take, so it
+ * carries on typing out across the moment it is finished. (Keys only match
+ * within one list: rendered beside the list, the finished answer was a new
+ * element and typed itself out again from nothing.)
  */
 export function Transcript({
   messages,
@@ -154,10 +156,14 @@ export function Transcript({
       aria-busy={showLive || undefined}
       aria-label="Transcript"
     >
-      {messages.map((m, i) => (
-        <Message key={i} role={m.role} text={m.content} pace={pace} fresh={i >= before.current} />
-      ))}
-      {showLive && <Message key={messages.length} role="assistant" text={partial} pace={pace} fresh live />}
+      {[
+        ...messages.map((m, i) => (
+          <Message key={i} role={m.role} text={m.content} pace={pace} fresh={i >= before.current} />
+        )),
+        ...(showLive
+          ? [<Message key={messages.length} role="assistant" text={partial} pace={pace} fresh live />]
+          : []),
+      ]}
       {interim && <p className="cg-interim">{interim}</p>}
       {nothing && empty}
     </div>

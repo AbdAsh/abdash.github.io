@@ -80,10 +80,17 @@ export default function Assistant() {
   const show = useCallback((mode?: OpenMode) => {
     // Still inside the visitor's click: the page may start sound now, and not later.
     if (mode === 'voice') primeAudio()
-    setOpen(true)
     setHint(false)
-    if (mode === 'voice') api.current?.startVoice()
-    else focusOnOpen.current = true
+    if (mode === 'voice') {
+      focusOnOpen.current = false
+      api.current?.startVoice()
+    } else if (panel.current?.inert === false) {
+      // Already open: nothing will change to set the focus off.
+      api.current?.focusInput()
+    } else {
+      focusOnOpen.current = true
+    }
+    setOpen(true)
   }, [])
 
   useEffect(() => {

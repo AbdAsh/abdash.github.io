@@ -329,12 +329,14 @@ export function createNaturalSynthesis(opts: NaturalOptions): SynthesisBackend {
         return settle(a)
       }
       if (message.error || message.message_type === 'error') {
+        // Out of credit ends the natural voice for the visit, and so does a key
+        // it will not take. Anything else (a timeout, a hiccup) is this answer only.
         const said = JSON.stringify(message).toLowerCase()
         fail(
           a,
-          /quota|credit|limit|exceed/.test(said)
+          /quota|credit|insufficient/.test(said)
             ? 'limit'
-            : /auth|token|unauthori[sz]ed|permission/.test(said)
+            : /unauthori[sz]ed|invalid_api_key|permission|auth_error/.test(said)
               ? 'off'
               : 'failed',
         )
@@ -346,8 +348,9 @@ export function createNaturalSynthesis(opts: NaturalOptions): SynthesisBackend {
     socket.onclose = () => {
       if (answer !== a) return
       a.open = false
-      // Closed after the last of the audio, or before it.
-      if (a.ended && a.finalSeen) settle(a)
+      // Closed after the last of the audio, or before it. An answer with nothing
+      // to say has no audio to wait for.
+      if (a.ended && (a.finalSeen || a.sentences.length === 0)) settle(a)
       else fail(a, 'failed')
     }
   }
@@ -361,6 +364,7 @@ export function createNaturalSynthesis(opts: NaturalOptions): SynthesisBackend {
     const starts = alignment?.charStartTimesMs ?? []
     const lengths = alignment?.charDurationsMs ?? []
     const chunk: Chunk = { samples: decodePcm(message.audio as string), letters: [], first: a.received }
+    // One entry per character as the service counts them: whole code points.
     for (let i = 0; i < chars.length; i++) {
       if (isLetter(chars[i])) chunk.letters.push([starts[i] ?? 0, lengths[i] ?? 0])
     }
@@ -492,8 +496,14 @@ export function createNaturalSynthesis(opts: NaturalOptions): SynthesisBackend {
   }
 
   function addSentence(a: Answer, text: string): Sentence {
+    // Letters by code point, as the service counts characters, so an emoji is
+    // one letter here as it is there; `ends` are still offsets into the string.
     const ends: number[] = []
-    for (let i = 0; i < text.length; i++) if (isLetter(text[i])) ends.push(i + 1)
+    let at = 0
+    for (const ch of text) {
+      at += ch.length
+      if (isLetter(ch)) ends.push(at)
+    }
     const s: Sentence = { text, from: a.letters, to: a.letters + ends.length, ends, turn: null, handedOver: false }
     a.letters = s.to
     a.sentences.push(s)

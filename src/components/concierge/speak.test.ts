@@ -439,6 +439,42 @@ describe('when the natural voice cannot be had', () => {
     expect(done).toHaveBeenCalledTimes(1)
   })
 
+  it('does not take a passing error from the service for the end of the allowance', async () => {
+    const r = rig()
+    await connected(r)
+    r.voice.prepare?.(S1)
+    r.socket().say({ error: 'input_timeout_exceeded', message: 'No text was received in time.' })
+    r.voice.speak(S1, () => {})
+    expect(r.browser.spoken).toEqual([S1])
+    expect(r.told.at(-1)).toEqual(['browser', 'failed'])
+    r.voice.begin?.()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(r.tickets.asked).toBe(2)
+  })
+
+  it('lets an answer with nothing to say end quietly', async () => {
+    const r = rig()
+    await connected(r)
+    r.voice.end?.()
+    r.socket().drop()
+    expect(r.told).toEqual([['natural', undefined]])
+  })
+
+  it('counts letters as the service does, so an emoji does not throw out the timing', async () => {
+    const r = rig()
+    await connected(r)
+    const text = 'Great work 👍 here.'
+    r.voice.prepare?.(text)
+    r.socket().say(audioFor(`${text} `, 1))
+    const done = vi.fn()
+    const said: number[] = []
+    r.voice.speak(text, done, (n) => said.push(n))
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(done).toHaveBeenCalledTimes(1)
+    expect(said.at(-1)).toBe(text.length)
+    expect(r.browser.spoken).toEqual([])
+  })
+
   it('takes a refusal from the service over the connection as the end of the natural voice for the visit', async () => {
     const r = rig()
     await connected(r)
