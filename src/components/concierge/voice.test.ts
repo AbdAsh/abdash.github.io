@@ -28,6 +28,7 @@ import {
    ═══════════════════════════════════════════════════════════════════════ */
 
 class FakeRecognition implements RecognitionBackend {
+  pace?: RecognitionBackend['pace']
   startCalls = 0
   stopCalls = 0
   abortCalls = 0
@@ -1272,6 +1273,57 @@ describe('listening elsewhere when the browser cannot', () => {
     h.loop.start()
     expect(h.recognition.startCalls).toBe(2)
     expect(h.fallback.startCalls).toBe(1)
+  })
+})
+
+describe('a recogniser that sets its own pace', () => {
+  // Recorded on the live site on 2026-12-17, through ElevenLabs, for a 2.3 s
+  // question: partials 1.6 s and 2.6 s after the visitor began, the same text
+  // again at 3.4 s, and the commit at 4.0 s. With the loop's 0.9 s of silence
+  // after the first partial, the turn closed on "What does he do?" and the rest
+  // of the sentence was asked as a second question.
+  function hosted(h: ReturnType<typeof harness>) {
+    h.fallback.pace = { afterInterim: 2000, afterFinal: 300 }
+  }
+
+  it('waits out the gap between a slow recogniser’s partials, and asks the question whole', async () => {
+    const h = harness({ fallback: true })
+    hosted(h)
+    h.loop.start()
+    h.recognition.fail('network')
+
+    h.fallback.emitInterim('What does he do?', 0)
+    await vi.advanceTimersByTimeAsync(980)
+    h.fallback.emitInterim('What does he do at his current job?', 0)
+    await vi.advanceTimersByTimeAsync(1420)
+    expect(h.ask.calls).toEqual([])
+
+    h.fallback.emitFinal('What does he do at his current job?', 1)
+    await vi.advanceTimersByTimeAsync(299)
+    expect(h.ask.calls).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(h.ask.calls).toEqual(['What does he do at his current job?'])
+  })
+
+  it('still closes the turn on partials alone if the commit never comes', async () => {
+    const h = harness({ fallback: true })
+    hosted(h)
+    h.loop.start()
+    h.recognition.fail('network')
+
+    h.fallback.emitInterim('tell me about recto', 0)
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(h.ask.calls).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(h.ask.calls).toEqual(['tell me about recto'])
+  })
+
+  it('keeps its own silence for a recogniser that sets no pace', async () => {
+    const h = harness()
+    h.loop.start()
+    h.recognition.emitInterim('tell me about recto', 0.9)
+    await vi.advanceTimersByTimeAsync(900)
+    expect(h.ask.calls).toEqual(['tell me about recto'])
   })
 })
 

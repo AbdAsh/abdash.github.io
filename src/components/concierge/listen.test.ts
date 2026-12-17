@@ -105,8 +105,17 @@ describe('hosted listening', () => {
       token: 'sutkn_1',
       audio_format: 'pcm_16000',
       commit_strategy: 'vad',
+      // Commits after 0.8 s of quiet, near the 0.9 s the loop waits with Chrome's
+      // recogniser; the service's own default kept a visitor waiting 1.75 s.
+      vad_silence_threshold_secs: '0.8',
       language_code: 'en',
     })
+  })
+
+  it('tells the loop how long its quiet lasts: long after partials, short after a commit', () => {
+    // Partials come about a second apart while the visitor speaks; a commit
+    // comes once the service has itself heard 0.8 s of quiet.
+    expect(rig().backend.pace).toEqual({ afterInterim: 2000, afterFinal: 300 })
   })
 
   it('names the audio for the rate the microphone runs at', async () => {
