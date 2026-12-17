@@ -887,6 +887,55 @@ html[lang='ar'] .agent__note {
   display: block;
 }
 
+/* The card that opens the agent: its face, where to find it, and the two ways in. */
+.call {
+  display: grid;
+  justify-items: start;
+  gap: 14px;
+  padding: 28px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-xl);
+  background: var(--surface);
+  box-shadow: var(--sh);
+}
+
+.call__face {
+  inline-size: 112px;
+  block-size: 112px;
+  margin-block-end: 6px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--accent-soft);
+  box-shadow:
+    0 0 0 4px var(--surface),
+    0 0 0 6px color-mix(in srgb, var(--accent) 45%, var(--surface));
+}
+
+.call__h {
+  font-size: 1.25rem;
+  line-height: 1.3;
+}
+
+.call__p {
+  max-inline-size: 40ch;
+  color: var(--ink-2);
+}
+
+.call__go {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-block-start: 6px;
+}
+
+.call__go [hidden] {
+  display: none;
+}
+
+html:not(.js) .call__go {
+  display: none;
+}
+
 /* 07 skills */
 .skills,
 .contact {

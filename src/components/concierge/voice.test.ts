@@ -99,11 +99,31 @@ class FakeSynthesis implements SynthesisBackend {
   spoken: string[] = []
   cancels = 0
   cancelledAt: number | null = null
+  /** Answers it was told to get ready for, sentences handed over ahead of their
+   *  turn, and answers it was told are complete. */
+  begins = 0
+  prepared: string[] = []
+  finishes = 0
+  /** How far into each sentence it has got, reported as a voice that knows would. */
+  progress: Array<(said: number) => void> = []
   private pending: (() => void)[] = []
 
-  speak(text: string, onDone: () => void): void {
+  begin(): void {
+    this.begins++
+  }
+
+  prepare(text: string): void {
+    this.prepared.push(text)
+  }
+
+  end(): void {
+    this.finishes++
+  }
+
+  speak(text: string, onDone: () => void, onProgress?: (said: number) => void): void {
     this.spoken.push(text)
     this.pending.push(onDone)
+    this.progress.push(onProgress ?? (() => {}))
   }
 
   cancel(): void {
@@ -159,6 +179,8 @@ function harness(opts: { tokens?: string[]; silenceMs?: number; fallback?: boole
   const ask = scriptedAsk(opts.tokens ?? ANSWER)
   const states: VoiceState[] = []
   const transcripts: Array<{ text: string; final: boolean }> = []
+  /** What of the answer the loop said had been spoken, each time it said so. */
+  const said: string[] = []
   const errors: unknown[] = []
   const moves = { made: 0, told: 0 }
 
@@ -168,6 +190,7 @@ function harness(opts: { tokens?: string[]; silenceMs?: number; fallback?: boole
     createRecognition: () => recognition,
     createSynthesis: () => synthesis,
     onError: (e) => errors.push(e),
+    onSpoken: (text) => said.push(text),
     ...(opts.fallback
       ? {
           fallbackRecognition: () => {
@@ -181,7 +204,7 @@ function harness(opts: { tokens?: string[]; silenceMs?: number; fallback?: boole
   loop.onState((s) => states.push(s))
   loop.onTranscript((text, final) => transcripts.push({ text, final }))
 
-  return { loop, recognition, fallback, moves, synthesis, ask, states, transcripts, errors }
+  return { loop, recognition, fallback, moves, synthesis, ask, states, transcripts, said, errors }
 }
 
 /** Runs one full turn up to the point where the loop is speaking the answer. */
@@ -1327,6 +1350,74 @@ describe('a recogniser that sets its own pace', () => {
   })
 })
 
+describe('a voice that speaks the answer as it arrives', () => {
+  it('gets the voice ready as soon as a question is asked, before any of the answer is back', async () => {
+    const h = harness()
+    h.loop.start()
+    h.recognition.emitFinal('who is he')
+    await vi.advanceTimersByTimeAsync(899)
+    expect(h.synthesis.begins).toBe(0)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(h.synthesis.begins).toBe(1)
+  })
+
+  it('hands each sentence over as soon as it is known, while an earlier one is still being said', async () => {
+    const h = harness()
+    await driveToSpeaking(h, 'who is he')
+
+    expect(h.synthesis.spoken).toEqual(['Abdulrahman is a senior frontend engineer.'])
+    expect(h.synthesis.prepared).toEqual(['Abdulrahman is a senior frontend engineer.', 'He works in Istanbul.'])
+    expect(h.synthesis.finishes).toBe(1)
+  })
+
+  it('says what has been spoken so far, word by word as the voice reports it', async () => {
+    const h = harness()
+    await driveToSpeaking(h, 'who is he')
+
+    h.synthesis.progress[0]('Abdulrahman is'.length)
+    expect(h.said.at(-1)).toBe('Abdulrahman is')
+    h.synthesis.finish()
+    expect(h.said.at(-1)).toBe('Abdulrahman is a senior frontend engineer.')
+    h.synthesis.progress[1]('He works'.length)
+    expect(h.said.at(-1)).toBe('Abdulrahman is a senior frontend engineer. He works')
+  })
+
+  it('shows a sentence whole once it is said, from a voice that reports no progress', async () => {
+    const h = harness()
+    await driveToSpeaking(h, 'who is he')
+    expect(h.said).toEqual([])
+    h.synthesis.finishAll()
+    expect(h.said).toEqual([
+      'Abdulrahman is a senior frontend engineer.',
+      'Abdulrahman is a senior frontend engineer. He works in Istanbul.',
+    ])
+  })
+
+  it('does not report progress backwards, or past the sentence', async () => {
+    const h = harness()
+    await driveToSpeaking(h, 'who is he')
+    h.synthesis.progress[0](20)
+    h.synthesis.progress[0](12)
+    h.synthesis.progress[0](500)
+    expect(h.said).toEqual(['Abdulrahman is a sen', 'Abdulrahman is a senior frontend engineer.'])
+  })
+
+  it('starts the spoken text afresh with each answer, and ignores a sentence that reports after its answer was dropped', async () => {
+    const h = harness()
+    await driveToSpeaking(h, 'who is he')
+    const late = h.synthesis.progress[0]
+    h.loop.interrupt()
+    late(11)
+    expect(h.said).toEqual([])
+
+    h.recognition.emitFinal('where does he work')
+    await vi.advanceTimersByTimeAsync(900)
+    h.synthesis.progress.at(-1)?.('Abdulrahman'.length)
+    expect(h.said).toEqual(['Abdulrahman'])
+    expect(h.synthesis.begins).toBe(2)
+  })
+})
+
 /* ═══════════════════════════════════════════════════════════════════════ */
 
 /** A browser recogniser that records what was made, so a test can fire its events. */
@@ -1340,10 +1431,14 @@ function fakeRecognitionClass() {
     onresult: ((e: unknown) => void) | null = null
     onend: (() => void) | null = null
     onerror: ((e: unknown) => void) | null = null
+    /** What each start() was given: nothing, or the microphone to listen to. */
+    starts: unknown[][] = []
     constructor() {
       made.push(this)
     }
-    start() {}
+    start(...args: unknown[]) {
+      this.starts.push(args)
+    }
     stop() {}
     abort() {}
   }
@@ -1402,6 +1497,20 @@ describe('the browser recogniser', () => {
       { transcript: ' tell me about the project', confidence: 0.94, isFinal: true },
       { transcript: ' and', confidence: 0.01, isFinal: false, parts: [{ transcript: ' and', confidence: 0.01 }] },
     ])
+  })
+
+  it('listens to the cleaned microphone it is given, while that is live', () => {
+    const { Native, made } = fakeRecognitionClass()
+    vi.stubGlobal('window', { webkitSpeechRecognition: Native, speechSynthesis: {} })
+    const track = { kind: 'audio', readyState: 'live' }
+    let current: typeof track | null = track
+    const backend = createBrowserRecognition('en-US', () => current as unknown as MediaStreamTrack)
+    backend.start()
+    track.readyState = 'ended'
+    backend.start()
+    current = null
+    backend.start()
+    expect((made[0] as unknown as { starts: unknown[][] }).starts).toEqual([[track], [], []])
   })
 
   it('makes one question of a phrase Chrome delivered in two pieces', async () => {
@@ -1525,22 +1634,66 @@ describe('the browser voice', () => {
     expect(synth.spoken[0].voice).toBe(daniel)
   })
 
-  it('speaks with a voice on the device when the browser has one for the language', () => {
-    const synth = fakeSpeechSynthesis([GERMAN, ONLINE, ON_DEVICE])
+  it('prefers a natural-sounding voice to the robotic ones installed on the device', () => {
+    // Recorded owner complaint, 2026-12-17: the on-device voice sounds robotic.
+    const synth = fakeSpeechSynthesis([GERMAN, ON_DEVICE, ONLINE])
     createBrowserSynthesis().speak('Hello.', () => {})
-    expect(synth.spoken[0].voice).toBe(ON_DEVICE)
+    expect(synth.spoken[0].voice).toBe(ONLINE)
     expect(synth.spoken[0].lang).toBe('en-US')
   })
 
-  it('leaves the choice to the browser when it has no such voice', () => {
-    const synth = fakeSpeechSynthesis([GERMAN, ONLINE])
+  it('takes Edge’s natural voices first of all', () => {
+    const natural = { name: 'Microsoft Ava Online (Natural) - English (United States)', lang: 'en-US', localService: false }
+    const david = { name: 'Microsoft David - English (United States)', lang: 'en-US', localService: true, default: true }
+    const synth = fakeSpeechSynthesis([david, ONLINE, natural])
+    createBrowserSynthesis().speak('Hello.', () => {})
+    expect(synth.spoken[0].voice).toBe(natural)
+  })
+
+  it('takes a voice on the device when it is the only one for the language', () => {
+    const synth = fakeSpeechSynthesis([GERMAN, ON_DEVICE])
+    createBrowserSynthesis().speak('Hello.', () => {})
+    expect(synth.spoken[0].voice).toBe(ON_DEVICE)
+  })
+
+  it('leaves the choice to the browser when it has no voice for the language', () => {
+    const synth = fakeSpeechSynthesis([GERMAN])
     createBrowserSynthesis().speak('Hello.', () => {})
     expect(synth.spoken[0].voice).toBeNull()
   })
 
+  it('reports the words said so far from the browser’s word boundaries', () => {
+    const synth = fakeSpeechSynthesis([ON_DEVICE])
+    const said: number[] = []
+    createBrowserSynthesis().speak('He works in Istanbul.', () => {}, (n) => said.push(n))
+    const u = synth.spoken[0] as FakeUtterance & { onboundary?: (e: { charIndex: number; charLength?: number }) => void }
+    u.onstart?.()
+    u.onboundary?.({ charIndex: 0, charLength: 2 })
+    u.onboundary?.({ charIndex: 3, charLength: 5 })
+    expect(said).toEqual([2, 8])
+  })
+
+  it('estimates how far it has got for a voice that reports no word boundaries, and never runs ahead of the end', async () => {
+    const synth = fakeSpeechSynthesis([ONLINE])
+    const said: number[] = []
+    const text = 'He works in Istanbul.'
+    createBrowserSynthesis().speak(text, () => {}, (n) => said.push(n))
+    synth.spoken[0].onstart?.()
+    await vi.advanceTimersByTimeAsync(700)
+    expect(said.at(-1)).toBeGreaterThan(5)
+    expect(said.at(-1)).toBeLessThan(text.length)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(said.at(-1)).toBeLessThan(text.length)
+    synth.spoken[0].onend?.()
+    expect(said.at(-1)).toBe(text.length)
+  })
+
   it('says where the speech will be made', () => {
-    fakeSpeechSynthesis([GERMAN, ONLINE, ON_DEVICE])
+    fakeSpeechSynthesis([GERMAN, ON_DEVICE])
     expect(speechOutput()).toBe('device')
+
+    fakeSpeechSynthesis([GERMAN, ONLINE, ON_DEVICE])
+    expect(speechOutput()).toBe('online')
 
     // Recorded: Chrome on Linux with no speech engine installed lists only online voices.
     fakeSpeechSynthesis([ONLINE])

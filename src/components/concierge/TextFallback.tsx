@@ -110,6 +110,8 @@ export default function TextFallback({
       <Transcript
         messages={messages}
         partial={partial}
+        live={busy}
+        pace
         empty={
           <p className="cg-intro">
             Ask about his experience. It answers from his CV, this site, and his project write-ups.

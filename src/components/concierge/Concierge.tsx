@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { askConcierge, ConciergeError, type Turn } from './ask'
 import {
+  createBrowserRecognition,
+  createBrowserSynthesis,
   createVoiceLoop,
   isSpeechSupported,
   RecognitionError,
@@ -9,9 +11,11 @@ import {
   type VoiceState,
   type VoiceTrace,
 } from './voice'
-import { createHostedRecognition } from './listen'
+import { createHostedRecognition, openMicrophone } from './listen'
+import { createNaturalSynthesis, primeAudio, speakingLevel, type SpeakCode } from './speak'
+import { micErrorCode, openCleanMicrophone, type CleanMicrophone } from './mic'
 import TextFallback from './TextFallback'
-import { AskForm, Chips, MicIcon, Transcript, Wave } from './parts'
+import { AskForm, Avatar, Chips, CloseIcon, MicIcon, Transcript, Wave } from './parts'
 import { suggestions } from '../../data/site'
 import './concierge.css'
 
@@ -28,7 +32,23 @@ const STATUS: Record<VoiceState, string> = {
   speaking: 'Speaking',
 }
 
-type Screen = 'idle' | 'voice' | 'text'
+export type Screen = 'idle' | 'voice' | 'text'
+
+/** What the panel is doing, for the launcher outside it. */
+export interface ConciergeStatus {
+  screen: Screen
+  state: VoiceState
+}
+
+/** What the launcher and the Interview card can ask of the panel. */
+export interface ConciergeApi {
+  /** Start a voice session. Call it from the visitor's click, so the page may play sound. */
+  startVoice(): void
+  /** Put the cursor in the question field. */
+  focusInput(): void
+  /** The panel is being closed: the microphone goes off, the conversation stays. */
+  pause(): void
+}
 
 /** Why a voice session ended on the typed screen, said to the visitor. */
 const WHY_TYPED = {
@@ -40,6 +60,9 @@ const WHY_TYPED = {
   limit: 'Voice has reached its limit for now, so this carries on in writing.',
   unavailable: 'Speech recognition is not responding in this browser, so this carries on in writing.',
 } as const
+
+/** Whose voice says the answers: ElevenLabs', or the browser's, and why. */
+type VoiceOut = { which: 'natural' | 'browser'; why?: SpeakCode }
 
 /**
  * For tuning the loop against a real microphone. With
@@ -63,32 +86,56 @@ function tracer(): ((entry: VoiceTrace) => void) | undefined {
  * The voice agent's panel.
  *
  * One frame for all three screens, so nothing jumps when a visitor starts
- * talking or switches to typing: a title bar with the agent's state, the
- * transcript, the prepared questions, a typed-question form, and a footer with
- * the privacy note and whatever the current screen can do next.
+ * talking or switches to typing: a title bar with the agent's face and state,
+ * the transcript, the prepared questions, a typed-question form, and a footer
+ * with the privacy note and whatever the current screen can do next.
  *
  * A question, prepared or typed, always works. Before a session it is answered
  * in writing; during a voice session it goes through the same turn machinery as
  * speech. The microphone starts from its own button and nowhere else.
+ *
+ * It lives in the floating assistant (Assistant.tsx), which opens and closes it
+ * and shows its state on the launcher.
  */
-export default function Concierge() {
+export default function Concierge({
+  apiRef,
+  onStatus,
+  onClose,
+  note,
+}: {
+  apiRef?: Ref<ConciergeApi>
+  onStatus?: (status: ConciergeStatus) => void
+  onClose?: () => void
+  /** A line under the title, in the page's language: that the agent answers in English. */
+  note?: { text: string; lang: string }
+}) {
   const [screen, setScreen] = useState<Screen>('idle')
   const [supported, setSupported] = useState(false)
   const [messages, setMessages] = useState<Turn[]>([])
   const [pending, setPending] = useState<string | undefined>()
 
-  /** Where an answer is turned into sound: decides what the privacy note may say. */
+  /** Where the browser's own voice would make speech: what the privacy note may say. */
   const [output, setOutput] = useState<ReturnType<typeof speechOutput>>('none')
+  /** Whose voice has been saying the answers this session. */
+  const [voiceOut, setVoiceOut] = useState<VoiceOut | null>(null)
   /** Whether the voice session moved to hosted listening, which the note has to say. */
   const [hosted, setHosted] = useState(false)
+  /** The microphone is being opened: the browser may be asking the visitor. */
+  const [starting, setStarting] = useState(false)
 
   const [state, setState] = useState<VoiceState>('idle')
   const [interim, setInterim] = useState('')
+  /** As much of the answer as has been said aloud. */
   const [partial, setPartial] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [remainingMs, setRemainingMs] = useState(SESSION_MS)
 
+  const rootRef = useRef<HTMLElement>(null)
+  const inputRef = useRef<HTMLDivElement>(null)
   const loopRef = useRef<VoiceLoop | null>(null)
+  const micRef = useRef<CleanMicrophone | null>(null)
+  /** Counts voice sessions, so a microphone that opens after its session ended is let go. */
+  const sessionRef = useRef(0)
   const historyRef = useRef<Turn[]>([])
   historyRef.current = messages
   /**
@@ -103,8 +150,8 @@ export default function Concierge() {
     historyRef.current = [...historyRef.current, ...turns]
     setMessages(historyRef.current)
   }, [])
-  const partialRef = useRef('')
-  partialRef.current = partial
+  /** The whole of the answer the voice screen is on, said or not yet said. */
+  const answerRef = useRef('')
   /** What the typed screen is showing of an answer that has not finished arriving. */
   const typedPartialRef = useRef('')
   /** The request for the answer in flight on the voice screen, so it can be dropped. */
@@ -125,12 +172,42 @@ export default function Concierge() {
     return () => synth.removeEventListener?.('voiceschanged', read)
   }, [])
 
+  useEffect(() => {
+    onStatus?.({ screen, state })
+  }, [onStatus, screen, state])
+
+  // The avatar's ring follows the loudness of the natural voice. Set as a CSS
+  // variable on the assistant, so the launcher's face moves too, without a
+  // render sixty times a second.
+  useEffect(() => {
+    const host = (rootRef.current?.closest('.as') as HTMLElement | null) ?? rootRef.current
+    if (!host || state !== 'speaking') {
+      host?.style.setProperty('--level', '0')
+      return
+    }
+    let frame = 0
+    const step = () => {
+      host.style.setProperty('--level', speakingLevel().toFixed(3))
+      frame = requestAnimationFrame(step)
+    }
+    frame = requestAnimationFrame(step)
+    return () => {
+      cancelAnimationFrame(frame)
+      host.style.setProperty('--level', '0')
+    }
+  }, [state])
+
   const endVoice = useCallback(() => {
+    sessionRef.current += 1
     loopRef.current?.stop()
     loopRef.current = null
+    micRef.current?.close()
+    micRef.current = null
     // Nobody is waiting for that answer any more; stop reading it.
     requestRef.current?.abort()
     requestRef.current = null
+    answerRef.current = ''
+    setStarting(false)
     setInterim('')
     setPartial('')
     setState('idle')
@@ -166,24 +243,47 @@ export default function Concierge() {
     [endVoice],
   )
 
-  const startVoice = useCallback(
-    () => {
-      // Coming from the typed screen with an answer still arriving: keep what has
-      // arrived, as `toTyping` keeps what was being spoken. The typed screen is
-      // about to go, and its request with it.
-      const typed = typedPartialRef.current.trim()
-      typedPartialRef.current = ''
-      if (typed) setMessages((prev) => [...prev, { role: 'assistant', content: typed }])
+  const startVoice = useCallback(() => {
+    // From the visitor's click: the one moment the page may start playing sound.
+    primeAudio()
 
-      setError(null)
-      // A question handed to the typed screen earlier has been asked; without
-      // this it would be asked again on the way back from voice.
-      setPending(undefined)
-      setScreen('voice')
-      setRemainingMs(SESSION_MS)
-      setHosted(false)
+    // Coming from the typed screen with an answer still arriving: keep what has
+    // arrived, as `toTyping` keeps what was being spoken. The typed screen is
+    // about to go, and its request with it.
+    const typed = typedPartialRef.current.trim()
+    typedPartialRef.current = ''
+    if (typed) setMessages((prev) => [...prev, { role: 'assistant', content: typed }])
 
-      let answer = ''
+    setError(null)
+    // A question handed to the typed screen earlier has been asked; without
+    // this it would be asked again on the way back from voice.
+    setPending(undefined)
+    setScreen('voice')
+    setRemainingMs(SESSION_MS)
+    setHosted(false)
+    setStarting(true)
+
+    const session = (sessionRef.current += 1)
+    void (async () => {
+      // The microphone first, through the browser's noise suppression and echo
+      // cancellation, so the recogniser hears the visitor and not the room.
+      let mic: CleanMicrophone | null = null
+      try {
+        mic = await openCleanMicrophone()
+      } catch (e) {
+        if (session !== sessionRef.current) return
+        const code = micErrorCode(e)
+        if (code === 'not-allowed') return leaveVoice('blocked')
+        if (code === 'audio-capture') return leaveVoice('missing')
+        // Anything else: the recogniser opens the microphone itself, as it always did.
+      }
+      if (session !== sessionRef.current) {
+        mic?.close()
+        return
+      }
+      micRef.current = mic
+      setStarting(false)
+
       const loop = createVoiceLoop({
         ask: (question) => {
           // A question typed or chosen over an answer interrupts it, and the loop
@@ -192,8 +292,8 @@ export default function Concierge() {
           // that was cut short is added here. Without this it was lost: missing
           // from the transcript and from the history the model is sent, while its
           // text sat on screen as if it were the reply to the new question.
-          const cutShort = answer.trim()
-          answer = ''
+          const cutShort = answerRef.current.trim()
+          answerRef.current = ''
           if (cutShort) append({ role: 'assistant', content: cutShort })
           const history = historyRef.current
 
@@ -208,9 +308,10 @@ export default function Concierge() {
           return askConcierge(question, history, { signal: request.signal })
         },
         onAnswerToken: (token) => {
-          answer += token
-          setPartial(answer)
+          answerRef.current += token
         },
+        // The captions keep pace with the voice, not with the network.
+        onSpoken: (text) => setPartial(text),
         onError: (e) => {
           if (e instanceof RecognitionError) {
             // One failure is a hiccup, and the loop tries again by itself. It
@@ -229,18 +330,25 @@ export default function Concierge() {
           )
         },
         onTrace: tracer(),
+        createRecognition: () => createBrowserRecognition('en-US', () => micRef.current?.track ?? null),
         // Where the browser's recogniser cannot reach its service (it fails
         // with `network` a second after it starts), listen through ElevenLabs.
-        fallbackRecognition: () => createHostedRecognition(),
+        fallbackRecognition: () =>
+          createHostedRecognition({ microphone: () => openMicrophone(micRef.current?.stream) }),
         onFallback: () => setHosted(true),
+        createSynthesis: () =>
+          createNaturalSynthesis({
+            fallback: () => createBrowserSynthesis(),
+            onVoice: (which, why) => setVoiceOut({ which, why }),
+          }),
       })
 
       loop.onState((next) => {
         setState(next)
         // The answer is complete once the loop returns to listening.
-        if (next === 'listening' && answer.trim()) {
-          const done = answer.trim()
-          answer = ''
+        if (next === 'listening' && answerRef.current.trim()) {
+          const done = answerRef.current.trim()
+          answerRef.current = ''
           setPartial('')
           if (historyRef.current.at(-1)?.content !== done) append({ role: 'assistant', content: done })
         }
@@ -252,12 +360,13 @@ export default function Concierge() {
         loop.start()
       } catch {
         loopRef.current = null
+        micRef.current?.close()
+        micRef.current = null
         setError('I could not start the microphone. Type your question instead.')
         setScreen('text')
       }
-    },
-    [append, leaveVoice],
-  )
+    })()
+  }, [append, leaveVoice])
 
   /**
    * A question asked before any session is answered in writing, whatever the
@@ -275,16 +384,16 @@ export default function Concierge() {
   /**
    * Leave voice for typing, keeping the conversation. An answer still being
    * spoken has not been added to the transcript yet (that happens when the loop
-   * goes back to listening), so it is kept here; otherwise the typed screen
-   * would open on a question with no answer under it.
+   * goes back to listening), so it is kept here, whole; otherwise the typed
+   * screen would open on a question with no answer under it.
    */
-  const toTyping = () => {
-    const spoken = partialRef.current.trim()
+  const toTyping = useCallback(() => {
+    const spoken = answerRef.current.trim()
     endVoice()
     if (spoken) setMessages((prev) => [...prev, { role: 'assistant', content: spoken }])
     setPending(undefined)
     setScreen('text')
-  }
+  }, [endVoice])
 
   /**
    * Stop the answer and go on listening. Talking over it does the same when the
@@ -307,6 +416,22 @@ export default function Concierge() {
     setError(null)
   }
 
+  const screenRef = useRef(screen)
+  screenRef.current = screen
+  useImperativeHandle(
+    apiRef,
+    () => ({
+      startVoice: () => {
+        if (screenRef.current !== 'voice' && isSpeechSupported()) startVoice()
+      },
+      focusInput: () => inputRef.current?.querySelector<HTMLInputElement>('.cg-input')?.focus(),
+      pause: () => {
+        if (screenRef.current === 'voice') toTyping()
+      },
+    }),
+    [startVoice, toTyping],
+  )
+
   // Session cap.
   useEffect(() => {
     if (screen !== 'voice') return
@@ -326,20 +451,39 @@ export default function Concierge() {
 
   const showTimer = screen === 'voice' && remainingMs <= WARN_MS
   const seconds = Math.max(0, Math.ceil(remainingMs / 1000))
-  const status = screen === 'voice' ? STATUS[state] : screen === 'text' ? 'Typed' : STATUS.idle
+  const status =
+    screen === 'voice' ? (starting ? 'Starting' : STATUS[state]) : screen === 'text' ? 'Typed' : STATUS.idle
+  const faceState = screen === 'voice' ? state : 'idle'
 
   return (
-    <section className="cg" aria-labelledby="cg-title">
+    <section
+      className="cg"
+      ref={rootRef}
+      aria-labelledby="cg-title"
+      data-voice={voiceOut?.which === 'browser' ? 'browser' : 'natural'}
+    >
       <header className="cg-top">
-        <h3 className="cg-title" id="cg-title">
-          <MicIcon />
-          Interview my AI
-        </h3>
-        <p className="cg-state" data-state={screen === 'voice' ? state : 'idle'}>
-          <Wave />
-          {status}
-        </p>
+        <Avatar size={44} state={faceState} />
+        <div className="cg-head">
+          <h3 className="cg-title" id="cg-title">
+            Abdulrahman’s AI
+          </h3>
+          <p className="cg-state" data-state={screen === 'voice' ? state : 'idle'}>
+            <Wave />
+            {status}
+          </p>
+        </div>
+        {onClose && (
+          <button type="button" className="cg-close" onClick={onClose} aria-label="Close">
+            <CloseIcon />
+          </button>
+        )}
       </header>
+      {note && (
+        <p className="cg-lang" lang={note.lang} dir="auto">
+          {note.text}
+        </p>
+      )}
 
       {/* The typed screen shows its own errors, beside the turn that caused them. */}
       {error && (
@@ -348,57 +492,61 @@ export default function Concierge() {
         </div>
       )}
 
-      {screen === 'idle' && (
-        <>
-          <div className="cg-log">
-            <p className="cg-intro">
-              {supported
-                ? 'Ask about his experience out loud. It answers from his CV, this site, and his project write-ups, and you can talk over it.'
-                : 'Ask about his experience. It answers from his CV, this site, and his project write-ups.'}
-            </p>
-            {supported && (
-              <button type="button" className="btn cg-start" onClick={() => startVoice()}>
-                <MicIcon />
-                <span>Start talking</span>
-              </button>
-            )}
-          </div>
-          <Chips items={suggestions} onPick={startWith} />
-          <AskForm onAsk={startWith} />
-        </>
-      )}
-
-      {screen === 'voice' && (
-        <>
-          <Transcript
-            messages={messages}
-            partial={partial}
-            interim={interim}
-            empty={
+      <div className="cg-body" ref={inputRef}>
+        {screen === 'idle' && (
+          <>
+            <div className="cg-log cg-hello">
+              <Avatar size={76} />
               <p className="cg-intro">
-                Go ahead, ask about his experience. You can talk over it to interrupt; if it does not hear you
-                over its own voice, press Stop.
+                {supported
+                  ? 'Ask about his experience out loud. It answers from his CV, this site, and his project write-ups, and you can talk over it.'
+                  : 'Ask about his experience. It answers from his CV, this site, and his project write-ups.'}
               </p>
-            }
-          />
-          <Chips items={suggestions} onPick={(q) => loopRef.current?.sendText(q)} />
-          <AskForm onAsk={(q) => loopRef.current?.sendText(q)} />
-        </>
-      )}
+              {supported && (
+                <button type="button" className="btn cg-start" onClick={() => startVoice()}>
+                  <MicIcon />
+                  <span>Start talking</span>
+                </button>
+              )}
+            </div>
+            <Chips items={suggestions} onPick={startWith} />
+            <AskForm onAsk={startWith} />
+          </>
+        )}
 
-      {screen === 'text' && (
-        <TextFallback
-          messages={messages}
-          setMessages={setMessages}
-          suggestions={suggestions}
-          autoFocus
-          initialQuestion={pending}
-          onQuestion={() => setError(null)}
-          onPartial={(text) => {
-            typedPartialRef.current = text
-          }}
-        />
-      )}
+        {screen === 'voice' && (
+          <>
+            <Transcript
+              messages={messages}
+              partial={partial}
+              interim={interim}
+              live={state === 'thinking' || state === 'speaking'}
+              empty={
+                <p className="cg-intro">
+                  Go ahead, ask about his experience. You can talk over it to interrupt; if it does not hear you
+                  over its own voice, press Stop.
+                </p>
+              }
+            />
+            <Chips items={suggestions} onPick={(q) => loopRef.current?.sendText(q)} />
+            <AskForm onAsk={(q) => loopRef.current?.sendText(q)} />
+          </>
+        )}
+
+        {screen === 'text' && (
+          <TextFallback
+            messages={messages}
+            setMessages={setMessages}
+            suggestions={suggestions}
+            autoFocus
+            initialQuestion={pending}
+            onQuestion={() => setError(null)}
+            onPartial={(text) => {
+              typedPartialRef.current = text
+            }}
+          />
+        )}
+      </div>
 
       <footer className="cg-foot">
         <PrivacyNote
@@ -406,6 +554,7 @@ export default function Concierge() {
           missing={!supported && screen === 'text'}
           hosted={hosted && screen === 'voice'}
           output={output}
+          voiceOut={voiceOut}
         />
         {screen !== 'idle' && (
           <div className="cg-actions">
@@ -452,22 +601,30 @@ export default function Concierge() {
  * the browser maker's servers. A visitor pressing a microphone button on a
  * personal site deserves to be told that before they speak, not in a policy
  * page. Where those servers cannot be reached the audio goes to ElevenLabs
- * instead, and the note says so before and while it does. The same goes for the
- * answer's voice, which is only made on the device when the browser has a voice
- * of its own: Chrome on Linux, for one, often has none and sends the text out
- * to be spoken.
+ * instead, and the note says so before and while it does. Answers are spoken in
+ * an ElevenLabs voice, so their text goes there; where that voice cannot be
+ * had, the browser speaks them, on the device when it has a voice of its own
+ * and through its provider when it does not.
  */
 function PrivacyNote({
   voice,
   missing,
   hosted,
   output,
+  voiceOut,
 }: {
   voice: boolean
   missing: boolean
   hosted: boolean
   output: ReturnType<typeof speechOutput>
+  voiceOut: VoiceOut | null
 }) {
+  const browserVoice =
+    output === 'device'
+      ? 'a voice on your device'
+      : output === 'online'
+        ? 'your browser’s provider, which is sent the text of each answer'
+        : 'your browser'
   return (
     <p className="cg-note">
       {missing && 'The voice loop runs in Chrome and Edge, so in this browser the conversation is typed. '}
@@ -477,12 +634,14 @@ function PrivacyNote({
       {voice &&
         !hosted &&
         'Speech recognition runs through your browser’s provider, so your audio is sent to its servers: in Chrome, Google’s, or ElevenLabs’ where Google’s cannot be reached. '}
-      {voice && output === 'device' && 'Speech output is generated on your device. '}
       {voice &&
-        output === 'online' &&
-        'This browser has no voice of its own for English, so the text of each answer is sent to its provider to be spoken. '}
-      Questions go to a server function that answers from a fixed dossier. No conversation is
-      stored, here or anywhere else.
+        voiceOut?.which !== 'browser' &&
+        `Answers are spoken in an ElevenLabs voice, so their text goes to ElevenLabs; where that voice is unavailable, by ${browserVoice}. `}
+      {voice &&
+        voiceOut?.which === 'browser' &&
+        `${voiceOut.why === 'limit' ? 'The ElevenLabs voice has reached its limit for today, so answers' : 'Answers'} are spoken by ${browserVoice}. `}
+      Questions go to a server function that answers from a fixed dossier. No conversation is stored, here or
+      anywhere else.
     </p>
   )
 }

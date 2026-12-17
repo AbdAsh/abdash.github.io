@@ -2,16 +2,21 @@
 /**
  * 06 Interview: the voice agent, beside a figure of how it works.
  *
- * The agent is the one React island on the page and loads when this chapter
- * nears the viewport. It answers in English: its speech recognition, its voice,
- * its dossier and its server prompt are all English. On the Arabic page the
- * panel therefore stays left-to-right English, with one line above it saying so.
+ * The agent itself lives in the corner of every page (concierge/Assistant.tsx,
+ * mounted in SitePage). Here a card with its face opens it: to start talking,
+ * or to type. The agent answers in English: its speech recognition, its voice,
+ * its dossier and its server prompt are all English. On the Arabic page one
+ * line above the card says so.
+ *
+ * The buttons need the page's scripts, and are hidden without them. One pressed
+ * before the assistant has loaded leaves its request where the assistant looks
+ * for it when it arrives.
  */
 import Figure from '../Figure.astro'
+import Icon from '../Icon.astro'
 import Kicker from '../Kicker.astro'
 import Steps from '../Steps.astro'
 import T from '../T.astro'
-import Concierge from '../concierge/Concierge'
 ---
 
 <section class="sec sec--band" id="interview" data-n="06" aria-labelledby="h-iv">
@@ -33,8 +38,42 @@ import Concierge from '../concierge/Concierge'
       </div>
       <div class="agent" data-r style="--i:1">
         <T as="p" class="agent__note" k="iv.english" />
-        <div lang="en" dir="ltr"><Concierge client:visible /></div>
+        <div class="call">
+          <img class="call__face" src="/avatar-384.webp" width="112" height="112" alt="" loading="lazy" decoding="async" />
+          <T as="h3" class="call__h" k="iv.card.h" />
+          <T as="p" class="call__p" k="iv.card.p" />
+          <div class="call__go">
+            <button type="button" class="btn" data-assistant="voice">
+              <Icon name="mic" /><T k="iv.card.talk" />
+            </button>
+            <button type="button" class="btn btn--line" data-assistant="text">
+              <Icon name="keyboard" /><T k="iv.card.type" />
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   </div>
 </section>
+
+<script is:inline>
+  ;(function () {
+    // The voice loop runs in Chromium; elsewhere the card offers typing only.
+    var w = window
+    var voice =
+      ('SpeechRecognition' in w || 'webkitSpeechRecognition' in w) &&
+      'speechSynthesis' in w &&
+      !/apple/i.test(navigator.vendor || '')
+    if (!voice) {
+      var talk = document.querySelector('[data-assistant="voice"]')
+      if (talk) talk.hidden = true
+    }
+    document.addEventListener('click', function (e) {
+      var button = e.target instanceof Element ? e.target.closest('[data-assistant]') : null
+      if (!button) return
+      var mode = button.getAttribute('data-assistant')
+      w.__assistantOpen = mode
+      w.dispatchEvent(new CustomEvent('assistant:open', { detail: { mode: mode } }))
+    })
+  })()
+</script>

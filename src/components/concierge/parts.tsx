@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState, type ReactNode, type SubmitEvent } from 'react'
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type SubmitEvent } from 'react'
 import type { Turn } from './ask'
+import type { VoiceState } from './voice'
 
 /**
  * The pieces of the agent's panel that the voice screen and the typed screen
@@ -39,6 +40,37 @@ export function SendIcon() {
   )
 }
 
+export function CloseIcon() {
+  return (
+    <Glyph>
+      <path d="M18 6 6 18" />
+      <path d="m6 6 12 12" />
+    </Glyph>
+  )
+}
+
+/**
+ * The agent's face: an illustration of Abdulrahman, with a ring that shows what
+ * the agent is doing. The ring pulses while it listens, turns while it thinks,
+ * and swells with the voice while it speaks (the voice sets `--level` on an
+ * ancestor). Decorative: the state is also said in words beside it.
+ */
+export function Avatar({ size, state = 'idle' }: { size: number; state?: VoiceState }) {
+  return (
+    <span className="cg-face" data-state={state} style={{ '--face': `${size}px` } as CSSProperties} aria-hidden="true">
+      <img
+        src="/avatar-192.webp"
+        srcSet="/avatar-192.webp 192w, /avatar-384.webp 384w"
+        sizes={`${size}px`}
+        width={size}
+        height={size}
+        alt=""
+        decoding="async"
+      />
+    </span>
+  )
+}
+
 /** The twelve bars beside the agent's state. They move only while it is speaking. */
 export function Wave() {
   return (
@@ -53,48 +85,162 @@ export function Wave() {
 /**
  * The conversation so far.
  *
- * `partial` is the answer still streaming, `interim` what the visitor is saying
- * right now. With nothing to show it renders `empty` instead, so the panel
- * never collapses to a blank box.
+ * `partial` is the answer still coming, `interim` what the visitor is saying
+ * right now. `live` keeps a bubble for the agent's answer while it thinks and
+ * speaks, so the conversation does not jump when the first words arrive. With
+ * `pace`, an answer is typed out at reading speed instead of landing all at
+ * once, as the network delivers it (a whole answer in well under a second).
+ * With nothing to show it renders `empty` instead, so the panel never
+ * collapses to a blank box.
+ *
+ * The answer being written and the message it becomes are the same element:
+ * both are in one list, keyed by the place the message will take, so it
+ * carries on typing out across the moment it is finished. (Keys only match
+ * within one list: rendered beside the list, the finished answer was a new
+ * element and typed itself out again from nothing.)
  */
 export function Transcript({
   messages,
   partial = '',
   interim = '',
   empty,
+  live = false,
+  pace = false,
 }: {
   messages: Turn[]
   partial?: string
   interim?: string
   empty?: ReactNode
+  live?: boolean
+  pace?: boolean
 }) {
   const ref = useRef<HTMLDivElement>(null)
+  /** Whether the visitor has scrolled up to read, in which case the log stays put. */
+  const pinned = useRef(true)
+  /** Messages already in the conversation when this was first shown. Anything
+   *  after them arrived while it was on screen, and is typed out. A cleared
+   *  conversation starts the count again. */
+  const before = useRef(messages.length)
+  if (messages.length < before.current) before.current = messages.length
 
-  // Keep the newest words in view as they arrive.
+  // Keep the newest words in view as they arrive, including words typed out
+  // after the last render.
   useEffect(() => {
-    ref.current?.scrollTo({ top: ref.current.scrollHeight })
-  }, [messages, partial, interim])
+    const log = ref.current
+    if (!log) return
+    const follow = () => {
+      if (pinned.current) log.scrollTo({ top: log.scrollHeight })
+    }
+    const onScroll = () => {
+      pinned.current = log.scrollHeight - log.scrollTop - log.clientHeight < 24
+    }
+    follow()
+    const watch = new MutationObserver(follow)
+    watch.observe(log, { childList: true, subtree: true, characterData: true })
+    log.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      watch.disconnect()
+      log.removeEventListener('scroll', onScroll)
+    }
+  }, [])
 
-  const nothing = !messages.length && !partial && !interim
+  const showLive = live || Boolean(partial)
+  const nothing = !messages.length && !showLive && !interim
 
   return (
-    <div className="cg-log" ref={ref} role="log" aria-live="polite" aria-label="Transcript">
-      {messages.map((m, i) => (
-        <div key={i} className={`cg-msg cg-msg-${m.role}`}>
-          <span className="cg-who">{m.role === 'user' ? 'You' : 'Agent'}</span>
-          <p>{m.content}</p>
-        </div>
-      ))}
-      {partial && (
-        <div className="cg-msg cg-msg-assistant cg-caret">
-          <span className="cg-who">Agent</span>
-          <p>{partial}</p>
-        </div>
-      )}
+    <div
+      className="cg-log"
+      ref={ref}
+      role="log"
+      aria-live="polite"
+      aria-busy={showLive || undefined}
+      aria-label="Transcript"
+    >
+      {[
+        ...messages.map((m, i) => (
+          <Message key={i} role={m.role} text={m.content} pace={pace} fresh={i >= before.current} />
+        )),
+        ...(showLive
+          ? [<Message key={messages.length} role="assistant" text={partial} pace={pace} fresh live />]
+          : []),
+      ]}
       {interim && <p className="cg-interim">{interim}</p>}
       {nothing && empty}
     </div>
   )
+}
+
+function Message({
+  role,
+  text,
+  pace,
+  fresh,
+  live = false,
+}: {
+  role: Turn['role']
+  text: string
+  pace: boolean
+  /** It arrived while the transcript was on screen. */
+  fresh: boolean
+  live?: boolean
+}) {
+  const shown = useTypedOut(text, pace && role === 'assistant', fresh)
+  const typing = shown.length < text.length
+  return (
+    <div className={`cg-msg cg-msg-${role}${live || typing ? ' cg-caret' : ''}`}>
+      <span className="cg-who">{role === 'user' ? 'You' : 'Agent'}</span>
+      {shown ? (
+        <p>{shown}</p>
+      ) : (
+        <p className="cg-dots" aria-label="Thinking">
+          <i />
+          <i />
+          <i />
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** Characters a tick, and how often it ticks: about 60 a second, faster when far behind. */
+const TYPE_TICK_MS = 33
+const reducedMotion = () =>
+  typeof document !== 'undefined' && document.documentElement.dataset.motion === 'reduced'
+
+/**
+ * `text`, typed out from where it was when this element first showed it. Only
+ * text that arrives while it is on screen is typed out: a message from earlier
+ * in the conversation is shown whole.
+ */
+function useTypedOut(text: string, enabled: boolean, fresh: boolean): string {
+  const [count, setCount] = useState(() => (enabled && fresh && !reducedMotion() ? 0 : text.length))
+  const shownRef = useRef('')
+  // A different message in this place: start it from the beginning.
+  const restart = enabled && !text.startsWith(shownRef.current)
+  const at = restart ? 0 : Math.min(count, text.length)
+
+  useEffect(() => {
+    if (restart) setCount(0)
+  }, [restart])
+
+  useEffect(() => {
+    if (!enabled || at >= text.length) return
+    if (reducedMotion()) {
+      setCount(text.length)
+      return
+    }
+    const timer = setInterval(() => {
+      setCount((c) => {
+        const behind = text.length - c
+        return behind <= 0 ? c : c + Math.max(2, Math.ceil(behind / 24))
+      })
+    }, TYPE_TICK_MS)
+    return () => clearInterval(timer)
+  }, [enabled, at, text.length])
+
+  const shown = enabled ? text.slice(0, at) : text
+  shownRef.current = shown
+  return shown
 }
 
 /** The prepared questions. One press asks one. */

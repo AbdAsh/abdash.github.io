@@ -75,9 +75,23 @@ export interface RecognitionBackend {
   onerror: ((e: { error: string }) => void) | null
 }
 
+/**
+ * What turns an answer into sound.
+ *
+ * `speak` says one sentence and calls `onDone` when it has been heard, and
+ * `onProgress` with how many of its characters have been said, as often as the
+ * voice can tell. The rest is for a voice that makes its audio somewhere else
+ * and wants a head start: `begin` when a question has been asked and its answer
+ * is on the way, `prepare` with each sentence the moment it is known (possibly
+ * long before its turn to be spoken), and `end` when the answer has no more to
+ * come. A voice without them is handed each sentence only when it is its turn.
+ */
 export interface SynthesisBackend {
-  speak(text: string, onDone: () => void): void
+  speak(text: string, onDone: () => void, onProgress?: (said: number) => void): void
   cancel(): void
+  begin?(): void
+  prepare?(text: string): void
+  end?(): void
 }
 
 /**
@@ -134,6 +148,13 @@ export interface VoiceLoopOptions {
   onError?: (e: unknown) => void
   /** Called with each answer token as it streams, for the on-screen transcript. */
   onAnswerToken?: (token: string) => void
+  /**
+   * Called with as much of the answer as has been said aloud so far, as the
+   * voice reports it: word by word where it can, sentence by sentence where it
+   * cannot. For captions that keep pace with the voice rather than with the
+   * network, which delivers a whole answer in well under a second.
+   */
+  onSpoken?: (text: string) => void
   /** Called with every recognition result and what was made of it. */
   onTrace?: (entry: VoiceTrace) => void
 }
@@ -442,6 +463,10 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
   let speechQueue: string[] = []
   let utteranceInFlight = false
   let streamComplete = false
+  /** The sentences of the current answer that have been said in full. */
+  let spokenBefore = ''
+  /** What was last reported as said, so the same text is not reported twice. */
+  let lastSaid = ''
 
   /**
    * What the recogniser may report that the visitor did not just say, in order:
@@ -509,6 +534,13 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
   function getSynthesis(): SynthesisBackend {
     synthesis ??= makeSynthesis()
     return synthesis
+  }
+
+  /** Reports what of the answer has been said, if it has moved on. */
+  function said(text: string): void {
+    if (text === lastSaid) return
+    lastSaid = text
+    opts.onSpoken?.(text)
   }
 
   function trace(e: RecognitionEvent, verdict: VoiceTrace['verdict'], kept?: string): void {
@@ -805,12 +837,16 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
     speechQueue = []
     utteranceInFlight = false
     streamComplete = false
+    spokenBefore = ''
+    lastSaid = ''
 
     // The recogniser may still be finishing the phrase this question came from:
     // its final can arrive after the turn has closed.
     remember(question, false)
 
     setState('thinking')
+    // A voice that has to connect somewhere does it while the model thinks.
+    getSynthesis().begin?.()
     void runAnswer(myTurn, question)
   }
 
@@ -833,6 +869,7 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
       if (!active || myTurn !== turnId) return
       if (buffer.trim()) enqueueSpeech(myTurn, buffer.trim())
       streamComplete = true
+      getSynthesis().end?.()
       pump(myTurn)
     } catch (e) {
       if (!active || myTurn !== turnId) return
@@ -841,12 +878,14 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
       // being said, so the loop is not "listening" yet: it goes back once the
       // room is quiet, and until then its own voice is still its own.
       streamComplete = true
+      getSynthesis().end?.()
       pump(myTurn)
     }
   }
 
   function enqueueSpeech(myTurn: number, text: string): void {
     if (!text || myTurn !== turnId) return
+    getSynthesis().prepare?.(text)
     speechQueue.push(text)
     if (state === 'thinking') setState('speaking')
     pump(myTurn)
@@ -864,14 +903,29 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
 
     utteranceInFlight = true
     const line = remember(next, true)
-    getSynthesis().speak(next, () => {
-      line.until ??= Date.now()
-      // A sentence that was cut off may report back late, when another answer
-      // is already speaking. That report is about a turn that is over.
-      if (myTurn !== turnId || !active) return
-      utteranceInFlight = false
-      pump(myTurn)
-    })
+    const before = spokenBefore
+    const upTo = (part: string) => (before ? `${before} ${part}` : part)
+    let shown = 0
+    getSynthesis().speak(
+      next,
+      () => {
+        line.until ??= Date.now()
+        // A sentence that was cut off may report back late, when another answer
+        // is already speaking. That report is about a turn that is over.
+        if (myTurn !== turnId || !active) return
+        spokenBefore = upTo(next)
+        said(spokenBefore)
+        utteranceInFlight = false
+        pump(myTurn)
+      },
+      (count) => {
+        if (myTurn !== turnId || !active) return
+        const end = Math.min(Math.floor(count), next.length)
+        if (end <= shown) return
+        shown = end
+        said(upTo(next.slice(0, end)))
+      },
+    )
   }
 
   function backToListening(): void {
@@ -1007,7 +1061,7 @@ interface SpeechRecognitionCtor {
     continuous: boolean
     interimResults: boolean
     maxAlternatives: number
-    start(): void
+    start(track?: MediaStreamTrack): void
     stop(): void
     abort(): void
     onresult: ((e: unknown) => void) | null
@@ -1039,7 +1093,19 @@ export function isSpeechSupported(): boolean {
   return recognitionCtor() !== null && w.speechSynthesis !== undefined
 }
 
-export function createBrowserRecognition(lang = 'en-US'): RecognitionBackend {
+/**
+ * The browser's own recogniser.
+ *
+ * `track` is the microphone to listen to, already through the browser's noise
+ * suppression and echo cancellation. Left to itself Chrome's recogniser opens
+ * the microphone raw, so room noise and the agent's own voice from the speakers
+ * go straight to Google's service. Chrome takes a track from version 135; an
+ * older browser ignores it and opens the microphone as before.
+ */
+export function createBrowserRecognition(
+  lang = 'en-US',
+  track?: () => MediaStreamTrack | null,
+): RecognitionBackend {
   const Ctor = recognitionCtor()
   if (!Ctor) throw new Error('SpeechRecognition is not available in this browser')
 
@@ -1050,7 +1116,11 @@ export function createBrowserRecognition(lang = 'en-US'): RecognitionBackend {
   native.maxAlternatives = 1
 
   const backend: RecognitionBackend = {
-    start: () => native.start(),
+    start: () => {
+      const clean = track?.()
+      if (clean && clean.readyState === 'live') native.start(clean)
+      else native.start()
+    },
     stop: () => native.stop(),
     abort: () => native.abort(),
     onresult: null,
@@ -1113,21 +1183,40 @@ function browserSynthesis(): SpeechSynthesis | null {
   return (window as unknown as { speechSynthesis?: SpeechSynthesis }).speechSynthesis ?? null
 }
 
-/** A voice for `lang` that runs on this device, if the browser has one. */
-function voiceOnDevice(synth: SpeechSynthesis, lang: string): SpeechSynthesisVoice | null {
+/**
+ * The best-sounding voice the browser has for `lang`, or null to leave it to
+ * the browser.
+ *
+ * Natural first: Edge's "(Natural)" voices, then Chrome's Google voices, then a
+ * Mac's premium ones. The voices installed on a Windows or Linux machine sound
+ * robotic (the owner's complaint, 2026-12-17), so they come after; among them
+ * the visitor's own default, since on a Mac set to a British voice the first
+ * American one in the list is a novelty voice. The better voices are made on
+ * the browser maker's servers, which `speechOutput` reports.
+ */
+function pickVoice(synth: SpeechSynthesis, lang: string): SpeechSynthesisVoice | null {
   const voices = typeof synth.getVoices === 'function' ? synth.getVoices() : []
-  const local = voices.filter((voice) => voice.localService)
   const tag = (voice: SpeechSynthesisVoice) => voice.lang.replace('_', '-')
-  const sameLanguage = (voice: SpeechSynthesisVoice) => tag(voice).split('-')[0] === lang.split('-')[0]
-  // The visitor's own default first. On a Mac set to a British voice, the first
-  // American one in the list is a novelty voice.
-  return (
-    local.find((voice) => voice.default && sameLanguage(voice)) ??
-    local.find((voice) => tag(voice) === lang) ??
-    local.find(sameLanguage) ??
-    null
-  )
+  const same = voices.filter((voice) => tag(voice).split('-')[0] === lang.split('-')[0])
+  const rank = (voice: SpeechSynthesisVoice) =>
+    /\b(natural|neural)\b/i.test(voice.name)
+      ? 0
+      : /^google\b/i.test(voice.name)
+        ? 1
+        : /\b(premium|enhanced)\b/i.test(voice.name)
+          ? 2
+          : voice.default
+            ? 3
+            : voice.localService
+              ? 4
+              : 5
+  const exact = (voice: SpeechSynthesisVoice) => (tag(voice) === lang ? 0 : 1)
+  return [...same].sort((a, b) => rank(a) - rank(b) || exact(a) - exact(b))[0] ?? null
 }
+
+/** How fast a browser voice gets through a sentence, for one that does not say.
+ *  Measured: about 70 ms a character at the rate below. */
+const SPEECH_MS_PER_CHAR_SAID = 70
 
 /**
  * Where an answer will be turned into sound.
@@ -1141,7 +1230,7 @@ function voiceOnDevice(synth: SpeechSynthesis, lang: string): SpeechSynthesisVoi
 export function speechOutput(lang = 'en-US'): 'device' | 'online' | 'none' {
   const synth = browserSynthesis()
   if (!synth || typeof synth.getVoices !== 'function' || synth.getVoices().length === 0) return 'none'
-  return voiceOnDevice(synth, lang) ? 'device' : 'online'
+  return pickVoice(synth, lang)?.localService ? 'device' : 'online'
 }
 
 export function createBrowserSynthesis(lang = 'en-US'): SynthesisBackend {
@@ -1152,24 +1241,27 @@ export function createBrowserSynthesis(lang = 'en-US'): SynthesisBackend {
   const unfinished = new Set<() => void>()
 
   return {
-    speak(text, onDone) {
+    speak(text, onDone, onProgress) {
       const utterance = new SpeechSynthesisUtterance(text)
       utterance.lang = lang
       utterance.rate = 1.05
-      // The panel says speech is made on the device where it can be. Left to
-      // itself the browser may pick an online voice even when it has a local one.
-      const voice = voiceOnDevice(synth, lang)
+      const voice = pickVoice(synth, lang)
       if (voice) utterance.voice = voice
 
       let done = false
       let startTimer: ReturnType<typeof setTimeout> | null = null
       let endTimer: ReturnType<typeof setTimeout> | null = null
+      /** Guesses how far the voice has got, until it says so itself. */
+      let guess: ReturnType<typeof setInterval> | null = null
+      let boundaries = false
       const finish = () => {
         if (done) return
         done = true
         unfinished.delete(finish)
         if (startTimer !== null) clearTimeout(startTimer)
         if (endTimer !== null) clearTimeout(endTimer)
+        if (guess !== null) clearInterval(guess)
+        onProgress?.(text.length)
         onDone()
       }
       unfinished.add(finish)
@@ -1185,6 +1277,20 @@ export function createBrowserSynthesis(lang = 'en-US'): SynthesisBackend {
       utterance.onstart = () => {
         if (startTimer !== null) clearTimeout(startTimer)
         startTimer = null
+        // Local voices report each word; Chrome's online ones report nothing,
+        // and for them the captions go at the voice's usual pace.
+        if (!onProgress) return
+        const started = Date.now()
+        guess = setInterval(() => {
+          if (boundaries || done) return
+          onProgress(Math.min(text.length - 1, Math.floor((Date.now() - started) / SPEECH_MS_PER_CHAR_SAID)))
+        }, 100)
+      }
+      utterance.onboundary = (e) => {
+        if (done) return
+        boundaries = true
+        const length = e.charLength || (/^\S+/.exec(text.slice(e.charIndex))?.[0].length ?? 0)
+        onProgress?.(e.charIndex + length)
       }
       utterance.onend = finish
       // A cancelled utterance fires onerror, not onend. Without this the queue

@@ -3,8 +3,8 @@
  *
  * It sits on the page's tokens (src/styles/tokens.css) and uses the page's
  * buttons, so it follows the theme like everything around it. One frame serves
- * the idle, voice and typed screens: a title bar, the transcript, the prepared
- * questions, the question form and a footer.
+ * the idle, voice and typed screens: a title bar with the agent's face, the
+ * transcript, the prepared questions, the question form and a footer.
  */
 
 .cg {
@@ -16,39 +16,161 @@
   box-shadow: var(--sh);
 }
 
-/* Title bar: what this is, and what the agent is doing right now. */
+/* Title bar: who this is, and what the agent is doing right now. */
 
 .cg-top {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px 16px;
+  padding: 12px 14px 12px 16px;
   border-block-end: 1px solid var(--line);
 }
 
+.cg-head {
+  display: grid;
+  min-inline-size: 0;
+}
+
 .cg-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
   font-family: var(--f-text);
   font-weight: 600;
   font-size: 1rem;
-  line-height: var(--lh);
+  line-height: 1.3;
   letter-spacing: 0;
-}
-
-.cg-title .ic {
-  color: var(--accent-ink);
 }
 
 .cg-state {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  margin-inline-start: auto;
+  gap: 8px;
   font-family: var(--f-meta);
   font-size: var(--fs-meta);
   color: var(--ink-2);
+}
+
+.cg-close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 40px;
+  block-size: 40px;
+  margin-inline-start: auto;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--e-micro);
+}
+
+.cg-close:hover {
+  background: var(--fill);
+  color: var(--ink);
+}
+
+.cg-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* On a page not in English, one line says the agent answers in English. */
+.cg-lang {
+  padding: 8px 16px;
+  border-block-end: 1px solid var(--line);
+  background: var(--fill);
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+/*
+ * The agent's face. Its ring says what the agent is doing: it ripples out
+ * while it listens, turns while it thinks, and swells with the voice while it
+ * speaks. The voice sets --level (0 to 1) on the assistant; a voice it cannot
+ * measure (the browser's own) leaves it at 0, and the ring breathes instead.
+ */
+.cg-face {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  inline-size: var(--face);
+  block-size: var(--face);
+  border-radius: 50%;
+}
+
+.cg-face img {
+  inline-size: 100%;
+  block-size: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--accent-soft);
+}
+
+.cg-face::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--t-fast) var(--e-standard),
+    transform 90ms linear;
+}
+
+.cg-face[data-state='listening']::after {
+  opacity: 0.9;
+}
+
+html:not([data-motion='reduced']) .cg-face[data-state='listening']::after {
+  animation: cg-listen 1.8s var(--e-out) infinite;
+}
+
+.cg-face[data-state='thinking']::after {
+  opacity: 1;
+  border-color: var(--accent) transparent transparent;
+}
+
+html:not([data-motion='reduced']) .cg-face[data-state='thinking']::after {
+  animation: cg-turn 900ms linear infinite;
+}
+
+.cg-face[data-state='speaking']::after {
+  opacity: 1;
+  border-width: 3px;
+  transform: scale(calc(1 + var(--level, 0) * 0.28));
+}
+
+html:not([data-motion='reduced']) .cg-face[data-state='speaking']::after {
+  animation: cg-breathe 760ms ease-in-out infinite alternate;
+}
+
+@keyframes cg-listen {
+  from {
+    scale: 1;
+    opacity: 0.9;
+  }
+
+  to {
+    scale: 1.3;
+    opacity: 0;
+  }
+}
+
+@keyframes cg-turn {
+  to {
+    rotate: 1turn;
+  }
+}
+
+@keyframes cg-breathe {
+  from {
+    scale: 1;
+  }
+
+  to {
+    scale: 1.07;
+  }
 }
 
 .cg-wave {
@@ -106,6 +228,23 @@ html[data-motion='reduced'] .cg-state[data-state='speaking'] .cg-wave i {
   to {
     transform: scaleY(1);
   }
+}
+
+/* What the panel shows before a conversation: the face, what it does, and the button that starts it. */
+
+.cg-hello {
+  justify-items: center;
+  align-content: safe center;
+  gap: 14px;
+  text-align: center;
+}
+
+.cg-hello .cg-intro {
+  max-inline-size: 34ch;
+}
+
+.cg-hello .cg-start {
+  justify-self: center;
 }
 
 /* Transcript. It keeps its height when empty, so the panel does not jump as a conversation starts. */
@@ -173,6 +312,51 @@ html:not([data-motion='reduced']) .cg-msg:last-of-type {
     opacity: 1;
     translate: 0 0;
   }
+}
+
+/* The agent thinking: three dots in its bubble until the first words are said. */
+.cg-dots {
+  display: inline-flex;
+  gap: 5px;
+  padding-block: 7px;
+}
+
+.cg-dots i {
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  opacity: 0.5;
+}
+
+html:not([data-motion='reduced']) .cg-dots i {
+  animation: cg-dot 1.1s var(--e-standard) infinite;
+}
+
+html:not([data-motion='reduced']) .cg-dots i:nth-child(2) {
+  animation-delay: 150ms;
+}
+
+html:not([data-motion='reduced']) .cg-dots i:nth-child(3) {
+  animation-delay: 300ms;
+}
+
+@keyframes cg-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+    translate: 0 0;
+  }
+
+  30% {
+    opacity: 1;
+    translate: 0 -3px;
+  }
+}
+
+.cg-caret .cg-dots::after {
+  content: none;
 }
 
 /* The answer while it streams, and the visitor's words while they are still speaking. */

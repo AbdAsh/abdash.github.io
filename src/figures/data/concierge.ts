@@ -1,17 +1,17 @@
 import type { Figure } from '../types'
 
 /* The voice agent on the site ("Interview my AI"). Facts from docs/superpowers/specs/2026-08-01-concierge-design.md and content.md:
-   input is the browser's Web Speech API SpeechRecognition (ElevenLabs realtime transcription where the browser's cannot reach its service), output is SpeechSynthesis; a language model answers with the dossier in context
+   input is the browser's Web Speech API SpeechRecognition (ElevenLabs realtime transcription where the browser's cannot reach its service), output is ElevenLabs' streaming voice (SpeechSynthesis where that cannot be had); a language model answers with the dossier in context
    (the dossier is compiled from the CV and the site); turn-taking, barge-in and silence detection are implemented in the page; there is a typed fallback. */
 const figure: Figure = {
   size: 'mini',
   title: {
-    en: 'The browser listens and speaks. The model answers only from a dossier.',
-    ar: 'المتصفح يسمع ويتكلم. والنموذج يجيب من ملف واحد فقط.',
+    en: 'The browser listens, a natural voice answers. The model answers only from a dossier.',
+    ar: 'المتصفح يسمع وصوت طبيعي يجيب. والنموذج يجيب من ملف واحد فقط.',
   },
   alt: {
-    en: 'Diagram of a voice loop. You speak; the browser turns speech into text; a language model answers using only a dossier built from the CV and the site; the browser speaks the answer. You can interrupt at any time, and there is a typed fallback.',
-    ar: 'مخطط لحلقة صوتية. تتكلم، فيحوّل المتصفح الكلام إلى نص، ثم يجيب نموذج لغوي معتمدًا فقط على ملف مبني من السيرة الذاتية والموقع، وينطق المتصفح الإجابة. يمكنك المقاطعة في أي وقت، وهناك بديل كتابي.',
+    en: 'Diagram of a voice loop. You speak; the browser turns speech into text; a language model answers using only a dossier built from the CV and the site; an ElevenLabs voice speaks the answer, or the browser’s own voice where that is unavailable. You can interrupt at any time, and there is a typed fallback.',
+    ar: 'مخطط لحلقة صوتية. تتكلم، فيحوّل المتصفح الكلام إلى نص، ثم يجيب نموذج لغوي معتمدًا فقط على ملف مبني من السيرة الذاتية والموقع، وينطق صوت من ElevenLabs الإجابة، أو صوت المتصفح حين يتعذّر ذلك. يمكنك المقاطعة في أي وقت، وهناك بديل كتابي.',
   },
   grid: { cols: 12, rows: 11 },
   narrow: { cols: 7, rows: 15 },
@@ -21,7 +21,7 @@ const figure: Figure = {
   nodes: [
     { id: 'you', kind: 'dot', tone: 'accent', at: [1, 4, 2, 3], n: [1, 1, 4, 2], s: 1, label: { en: 'You', ar: 'أنت' }, lp: 's', nlp: 't' },
     { id: 'ear', icon: 'mic', tone: 'soft', at: [4, 2, 5, 2], n: [1, 5, 4, 2], s: 1, label: { en: 'Listening', ar: 'استماع' }, sub: { en: 'speech to text', ar: 'الكلام إلى نص' } },
-    { id: 'voice', icon: 'volume-2', tone: 'soft', at: [4, 7, 5, 2], n: [1, 11, 4, 2], s: 1, label: { en: 'Speaking', ar: 'نطق' }, sub: { en: 'text to speech', ar: 'النص إلى كلام' } },
+    { id: 'voice', icon: 'volume-2', tone: 'soft', at: [4, 7, 5, 2], n: [1, 11, 4, 2], s: 1, label: { en: 'Speaking', ar: 'نطق' }, sub: { en: 'natural voice', ar: 'صوت طبيعي' } },
     { id: 'brain', icon: 'brain-circuit', tone: 'ink', at: [10, 2, 3, 7], n: [6, 5, 2, 8], s: 2, label: 'LLM' },
     { id: 'dossier', kind: 'doc', at: [10, 10, 3, 2], n: [6, 14, 2, 2], s: 2, label: { en: 'Dossier', ar: 'الملف' }, sub: { en: 'CV + site', ar: 'سيرة + موقع' } },
     { id: 'turn', icon: 'hand', kind: 'check', tone: 'thread', at: [4, 4, 5, 2], n: [1, 8, 4, 2], s: 3, label: { en: 'Interrupt any time', ar: 'قاطِع متى شئت' } },
@@ -37,10 +37,10 @@ const figure: Figure = {
   ],
   steps: [
     {
-      title: { en: 'The browser listens and speaks', ar: 'المتصفح يسمع ويتكلم' },
+      title: { en: 'The browser listens, a natural voice answers', ar: 'المتصفح يسمع وصوت طبيعي يجيب' },
       body: {
-        en: 'Your voice becomes text and the answer becomes speech in {{br|your browser}}, through the Web Speech API. If the browser cannot reach its speech service, ElevenLabs transcribes instead.',
-        ar: 'يتحوّل صوتك إلى نص وتتحوّل الإجابة إلى كلام داخل {{br|متصفحك}} عبر [[Web Speech API]]. وإن تعذّر على المتصفح الوصول إلى خدمة الكلام، يتولّى [[ElevenLabs]] النسخ.',
+        en: 'Your voice becomes text in {{br|your browser}}, through the Web Speech API, or through ElevenLabs where the browser cannot reach its speech service. The answer is spoken in an ElevenLabs voice, word by word on screen as it is said.',
+        ar: 'يتحوّل صوتك إلى نص داخل {{br|متصفحك}} عبر [[Web Speech API]]، أو عبر [[ElevenLabs]] حين يتعذّر على المتصفح الوصول إلى خدمة الكلام. وتُنطق الإجابة بصوت من [[ElevenLabs]]، وتظهر كلماتها على الشاشة وهي تُقال.',
       },
     },
     {
