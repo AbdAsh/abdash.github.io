@@ -1,18 +1,15 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { askConcierge, ConciergeError, type Turn } from './ask'
 import {
-  createBrowserRecognition,
   createBrowserSynthesis,
   createVoiceLoop,
-  isSpeechSupported,
   RecognitionError,
-  speechOutput,
   type VoiceLoop,
   type VoiceState,
   type VoiceTrace,
 } from './voice'
-import { createHostedRecognition, openMicrophone } from './listen'
-import { createNaturalSynthesis, primeAudio, speakingLevel, type SpeakCode } from './speak'
+import { canListen, createHostedRecognition, openMicrophone } from './listen'
+import { createNaturalSynthesis, primeAudio, speakingLevel } from './speak'
 import { micErrorCode, openCleanMicrophone, type CleanMicrophone } from './mic'
 import TextFallback from './TextFallback'
 import { AskForm, Avatar, Chips, CloseIcon, MicIcon, Transcript, Wave } from './parts'
@@ -60,9 +57,6 @@ const WHY_TYPED = {
   limit: 'Voice has reached its limit for now, so this carries on in writing.',
   unavailable: 'Speech recognition is not responding in this browser, so this carries on in writing.',
 } as const
-
-/** Whose voice says the answers: ElevenLabs', or the browser's, and why. */
-type VoiceOut = { which: 'natural' | 'browser'; why?: SpeakCode }
 
 /**
  * For tuning the loop against a real microphone. With
@@ -114,12 +108,6 @@ export default function Concierge({
   const [messages, setMessages] = useState<Turn[]>([])
   const [pending, setPending] = useState<string | undefined>()
 
-  /** Where the browser's own voice would make speech: what the privacy note may say. */
-  const [output, setOutput] = useState<ReturnType<typeof speechOutput>>('none')
-  /** Whose voice has been saying the answers this session. */
-  const [voiceOut, setVoiceOut] = useState<VoiceOut | null>(null)
-  /** Whether the voice session moved to hosted listening, which the note has to say. */
-  const [hosted, setHosted] = useState(false)
   /** The microphone is being opened: the browser may be asking the visitor. */
   const [starting, setStarting] = useState(false)
 
@@ -160,17 +148,7 @@ export default function Concierge({
   // Feature detection has to wait for the client; on the server there is no
   // window, and rendering "unsupported" into the static HTML would be wrong for
   // most visitors.
-  useEffect(() => setSupported(isSpeechSupported()), [])
-
-  // A browser lists its voices late, and says so with an event.
-  useEffect(() => {
-    const synth = window.speechSynthesis
-    if (!synth) return
-    const read = () => setOutput(speechOutput())
-    read()
-    synth.addEventListener?.('voiceschanged', read)
-    return () => synth.removeEventListener?.('voiceschanged', read)
-  }, [])
+  useEffect(() => setSupported(canListen()), [])
 
   useEffect(() => {
     onStatus?.({ screen, state })
@@ -260,13 +238,12 @@ export default function Concierge({
     setPending(undefined)
     setScreen('voice')
     setRemainingMs(SESSION_MS)
-    setHosted(false)
     setStarting(true)
 
     const session = (sessionRef.current += 1)
     void (async () => {
       // The microphone first, through the browser's noise suppression and echo
-      // cancellation, so the recogniser hears the visitor and not the room.
+      // cancellation, so ElevenLabs hears the visitor and not the room.
       let mic: CleanMicrophone | null = null
       try {
         mic = await openCleanMicrophone()
@@ -330,17 +307,10 @@ export default function Concierge({
           )
         },
         onTrace: tracer(),
-        createRecognition: () => createBrowserRecognition('en-US', () => micRef.current?.track ?? null),
-        // Where the browser's recogniser cannot reach its service (it fails
-        // with `network` a second after it starts), listen through ElevenLabs.
-        fallbackRecognition: () =>
-          createHostedRecognition({ microphone: () => openMicrophone(micRef.current?.stream) }),
-        onFallback: () => setHosted(true),
-        createSynthesis: () =>
-          createNaturalSynthesis({
-            fallback: () => createBrowserSynthesis(),
-            onVoice: (which, why) => setVoiceOut({ which, why }),
-          }),
+        // ElevenLabs hears, through the cleaned microphone, and speaks. Where its
+        // voice cannot be had (today's allowance spent), the browser's says the answer.
+        createRecognition: () => createHostedRecognition({ microphone: () => openMicrophone(micRef.current?.stream) }),
+        createSynthesis: () => createNaturalSynthesis({ fallback: () => createBrowserSynthesis() }),
       })
 
       loop.onState((next) => {
@@ -422,7 +392,7 @@ export default function Concierge({
     apiRef,
     () => ({
       startVoice: () => {
-        if (screenRef.current !== 'voice' && isSpeechSupported()) startVoice()
+        if (screenRef.current !== 'voice' && canListen()) startVoice()
       },
       focusInput: () => inputRef.current?.querySelector<HTMLInputElement>('.cg-input')?.focus(),
       pause: () => {
@@ -456,12 +426,7 @@ export default function Concierge({
   const faceState = screen === 'voice' ? state : 'idle'
 
   return (
-    <section
-      className="cg"
-      ref={rootRef}
-      aria-labelledby="cg-title"
-      data-voice={voiceOut?.which === 'browser' ? 'browser' : 'natural'}
-    >
+    <section className="cg" ref={rootRef} aria-labelledby="cg-title">
       <header className="cg-top">
         <Avatar size={44} state={faceState} />
         <div className="cg-head">
@@ -549,13 +514,15 @@ export default function Concierge({
       </div>
 
       <footer className="cg-foot">
-        <PrivacyNote
-          voice={supported && screen !== 'text'}
-          missing={!supported && screen === 'text'}
-          hosted={hosted && screen === 'voice'}
-          output={output}
-          voiceOut={voiceOut}
-        />
+        {/* ElevenLabs' free plan asks for a credit wherever its voice is heard. */}
+        {supported && (
+          <p className="cg-credit">
+            Voice by{' '}
+            <a href="https://elevenlabs.io" target="_blank" rel="noopener">
+              ElevenLabs
+            </a>
+          </p>
+        )}
         {screen !== 'idle' && (
           <div className="cg-actions">
             {showTimer && (
@@ -591,57 +558,5 @@ export default function Concierge({
         )}
       </footer>
     </section>
-  )
-}
-
-/**
- * The honest cost of free transport.
- *
- * Chromium's SpeechRecognition is not on-device: it streams microphone audio to
- * the browser maker's servers. A visitor pressing a microphone button on a
- * personal site deserves to be told that before they speak, not in a policy
- * page. Where those servers cannot be reached the audio goes to ElevenLabs
- * instead, and the note says so before and while it does. Answers are spoken in
- * an ElevenLabs voice, so their text goes there; where that voice cannot be
- * had, the browser speaks them, on the device when it has a voice of its own
- * and through its provider when it does not.
- */
-function PrivacyNote({
-  voice,
-  missing,
-  hosted,
-  output,
-  voiceOut,
-}: {
-  voice: boolean
-  missing: boolean
-  hosted: boolean
-  output: ReturnType<typeof speechOutput>
-  voiceOut: VoiceOut | null
-}) {
-  const browserVoice =
-    output === 'device'
-      ? 'a voice on your device'
-      : output === 'online'
-        ? 'your browser’s provider, which is sent the text of each answer'
-        : 'your browser'
-  return (
-    <p className="cg-note">
-      {missing && 'The voice loop runs in Chrome and Edge, so in this browser the conversation is typed. '}
-      {voice &&
-        hosted &&
-        'Your browser could not reach its own speech service, so your audio is going to ElevenLabs to be transcribed. '}
-      {voice &&
-        !hosted &&
-        'Speech recognition runs through your browser’s provider, so your audio is sent to its servers: in Chrome, Google’s, or ElevenLabs’ where Google’s cannot be reached. '}
-      {voice &&
-        voiceOut?.which !== 'browser' &&
-        `Answers are spoken in an ElevenLabs voice, so their text goes to ElevenLabs; where that voice is unavailable, by ${browserVoice}. `}
-      {voice &&
-        voiceOut?.which === 'browser' &&
-        `${voiceOut.why === 'limit' ? 'The ElevenLabs voice has reached its limit for today, so answers' : 'Answers'} are spoken by ${browserVoice}. `}
-      Questions go to a server function that answers from a fixed dossier. No conversation is stored, here or
-      anywhere else.
-    </p>
   )
 }

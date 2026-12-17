@@ -1,12 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
-  createBrowserRecognition,
   createBrowserSynthesis,
   createVoiceLoop,
   freshSpeech,
-  isSpeechSupported,
   RecognitionError,
-  speechOutput,
   type RecognitionBackend,
   type RecognitionEvent,
   type SynthesisBackend,
@@ -171,10 +168,8 @@ const ANSWER = [
   'He works in Istanbul.',
 ]
 
-function harness(opts: { tokens?: string[]; silenceMs?: number; fallback?: boolean } = {}) {
+function harness(opts: { tokens?: string[]; silenceMs?: number } = {}) {
   const recognition = new FakeRecognition()
-  /** What the loop listens through when the browser's recogniser cannot. */
-  const fallback = new FakeRecognition()
   const synthesis = new FakeSynthesis()
   const ask = scriptedAsk(opts.tokens ?? ANSWER)
   const states: VoiceState[] = []
@@ -182,7 +177,6 @@ function harness(opts: { tokens?: string[]; silenceMs?: number; fallback?: boole
   /** What of the answer the loop said had been spoken, each time it said so. */
   const said: string[] = []
   const errors: unknown[] = []
-  const moves = { made: 0, told: 0 }
 
   const loop = createVoiceLoop({
     ask,
@@ -191,20 +185,11 @@ function harness(opts: { tokens?: string[]; silenceMs?: number; fallback?: boole
     createSynthesis: () => synthesis,
     onError: (e) => errors.push(e),
     onSpoken: (text) => said.push(text),
-    ...(opts.fallback
-      ? {
-          fallbackRecognition: () => {
-            moves.made++
-            return fallback
-          },
-          onFallback: () => moves.told++,
-        }
-      : {}),
   })
   loop.onState((s) => states.push(s))
   loop.onTranscript((text, final) => transcripts.push({ text, final }))
 
-  return { loop, recognition, fallback, moves, synthesis, ask, states, transcripts, said, errors }
+  return { loop, recognition, synthesis, ask, states, transcripts, said, errors }
 }
 
 /** Runs one full turn up to the point where the loop is speaking the answer. */
@@ -1175,130 +1160,6 @@ describe('recognition that fails', () => {
   })
 })
 
-describe('listening elsewhere when the browser cannot', () => {
-  // Recorded from a visitor's desktop Chrome on 2026-12-16: the recogniser
-  // opened the microphone and then gave up, every time.
-  //   14 start · 328 audiostart · 874 error network · 874 end
-  function chromeCannotReachItsService(r: FakeRecognition): void {
-    r.fail('network')
-    r.spuriousEnd()
-  }
-
-  it('moves to the fallback at the browser’s first network failure, and listens there', async () => {
-    const h = harness({ fallback: true })
-    h.loop.start()
-    chromeCannotReachItsService(h.recognition)
-
-    expect(h.moves).toEqual({ made: 1, told: 1 })
-    expect(h.fallback.startCalls).toBe(1)
-    expect(h.loop.state).toBe('listening')
-    expect(h.errors).toEqual([])
-
-    h.fallback.emitInterim('what does he do', 0)
-    h.fallback.emitFinal('What does he do at Apex Health?', 1)
-    await vi.advanceTimersByTimeAsync(900)
-    expect(h.ask.calls).toEqual(['What does he do at Apex Health?'])
-  })
-
-  it('lets go of the browser’s recogniser when it moves, and hears nothing more from it', async () => {
-    const h = harness({ fallback: true })
-    h.loop.start()
-    h.recognition.fail('network')
-    expect(h.recognition.abortCalls).toBe(1)
-
-    // What the old recogniser does next is not the loop's business any more.
-    h.recognition.spuriousEnd()
-    h.recognition.emitFinal('tell me about recto')
-    await vi.advanceTimersByTimeAsync(2000)
-    expect(h.recognition.startCalls).toBe(1)
-    expect(h.ask.calls).toEqual([])
-    expect(h.fallback.startCalls).toBe(1)
-  })
-
-  it('moves when the browser has no speech service it may use', () => {
-    for (const error of ['service-not-allowed', 'language-not-supported']) {
-      const h = harness({ fallback: true })
-      h.loop.start()
-      h.recognition.fail(error)
-      h.recognition.spuriousEnd()
-      expect(h.fallback.startCalls, error).toBe(1)
-      expect(h.loop.state, error).toBe('listening')
-    }
-  })
-
-  it('moves after three sessions that die at once, instead of giving up', async () => {
-    const h = harness({ fallback: true })
-    h.loop.start()
-    for (let i = 0; i < 3; i++) {
-      await vi.advanceTimersByTimeAsync(50)
-      h.recognition.spuriousEnd()
-      await vi.advanceTimersByTimeAsync(700)
-    }
-    expect(h.fallback.startCalls).toBe(1)
-    expect(h.loop.state).toBe('listening')
-    expect(h.errors).toEqual([])
-  })
-
-  it('does not move for a microphone that is refused or missing: the fallback needs it too', () => {
-    for (const error of ['not-allowed', 'audio-capture']) {
-      const h = harness({ fallback: true })
-      h.loop.start()
-      h.recognition.fail(error)
-      expect(h.moves.made, error).toBe(0)
-      expect(h.loop.state, error).toBe('idle')
-      expect(h.errors[0], error).toMatchObject({ code: error, fatal: true })
-    }
-  })
-
-  it('moves only once, and gives up with what went wrong when the fallback cannot listen either', async () => {
-    const h = harness({ fallback: true })
-    h.loop.start()
-    chromeCannotReachItsService(h.recognition)
-
-    for (let i = 0; i < 3; i++) {
-      h.fallback.fail('network')
-      h.fallback.spuriousEnd()
-      await vi.advanceTimersByTimeAsync(2000)
-    }
-    expect(h.moves.made).toBe(1)
-    expect(h.loop.state).toBe('idle')
-    expect(h.errors.at(-1)).toMatchObject({ code: 'network', fatal: true })
-  })
-
-  it('gives up at once when the hosted listening is switched off or at its limit', () => {
-    for (const error of ['voice-off', 'voice-limit']) {
-      const h = harness({ fallback: true })
-      h.loop.start()
-      chromeCannotReachItsService(h.recognition)
-      h.fallback.fail(error)
-      expect(h.loop.state, error).toBe('idle')
-      expect(h.errors.at(-1), error).toMatchObject({ code: error, fatal: true })
-    }
-  })
-
-  it('carries a question the browser had started hearing over to the fallback', async () => {
-    const h = harness({ fallback: true })
-    h.loop.start()
-    h.recognition.emitInterim('what does he', 0.9)
-    chromeCannotReachItsService(h.recognition)
-    h.fallback.emitFinal('what does he do', 1)
-    await vi.advanceTimersByTimeAsync(900)
-    expect(h.ask.calls).toEqual(['what does he do'])
-  })
-
-  it('starts the next voice session on the browser’s recogniser again', () => {
-    const h = harness({ fallback: true })
-    h.loop.start()
-    chromeCannotReachItsService(h.recognition)
-    h.loop.stop()
-    expect(h.fallback.abortCalls).toBe(1)
-
-    h.loop.start()
-    expect(h.recognition.startCalls).toBe(2)
-    expect(h.fallback.startCalls).toBe(1)
-  })
-})
-
 describe('a recogniser that sets its own pace', () => {
   // Recorded on the live site on 2026-12-17, through ElevenLabs, for a 2.3 s
   // question: partials 1.6 s and 2.6 s after the visitor began, the same text
@@ -1306,22 +1167,21 @@ describe('a recogniser that sets its own pace', () => {
   // after the first partial, the turn closed on "What does he do?" and the rest
   // of the sentence was asked as a second question.
   function hosted(h: ReturnType<typeof harness>) {
-    h.fallback.pace = { afterInterim: 2000, afterFinal: 300 }
+    h.recognition.pace = { afterInterim: 2000, afterFinal: 300 }
   }
 
   it('waits out the gap between a slow recogniser’s partials, and asks the question whole', async () => {
-    const h = harness({ fallback: true })
+    const h = harness()
     hosted(h)
     h.loop.start()
-    h.recognition.fail('network')
 
-    h.fallback.emitInterim('What does he do?', 0)
+    h.recognition.emitInterim('What does he do?', 0)
     await vi.advanceTimersByTimeAsync(980)
-    h.fallback.emitInterim('What does he do at his current job?', 0)
+    h.recognition.emitInterim('What does he do at his current job?', 0)
     await vi.advanceTimersByTimeAsync(1420)
     expect(h.ask.calls).toEqual([])
 
-    h.fallback.emitFinal('What does he do at his current job?', 1)
+    h.recognition.emitFinal('What does he do at his current job?', 1)
     await vi.advanceTimersByTimeAsync(299)
     expect(h.ask.calls).toEqual([])
     await vi.advanceTimersByTimeAsync(1)
@@ -1329,12 +1189,11 @@ describe('a recogniser that sets its own pace', () => {
   })
 
   it('still closes the turn on partials alone if the commit never comes', async () => {
-    const h = harness({ fallback: true })
+    const h = harness()
     hosted(h)
     h.loop.start()
-    h.recognition.fail('network')
 
-    h.fallback.emitInterim('tell me about recto', 0)
+    h.recognition.emitInterim('tell me about recto', 0)
     await vi.advanceTimersByTimeAsync(1999)
     expect(h.ask.calls).toEqual([])
     await vi.advanceTimersByTimeAsync(1)
@@ -1419,117 +1278,6 @@ describe('a voice that speaks the answer as it arrives', () => {
 })
 
 /* ═══════════════════════════════════════════════════════════════════════ */
-
-/** A browser recogniser that records what was made, so a test can fire its events. */
-function fakeRecognitionClass() {
-  const made: Array<{ onresult: ((e: unknown) => void) | null }> = []
-  class Native {
-    lang = ''
-    continuous = false
-    interimResults = false
-    maxAlternatives = 0
-    onresult: ((e: unknown) => void) | null = null
-    onend: (() => void) | null = null
-    onerror: ((e: unknown) => void) | null = null
-    /** What each start() was given: nothing, or the microphone to listen to. */
-    starts: unknown[][] = []
-    constructor() {
-      made.push(this)
-    }
-    start(...args: unknown[]) {
-      this.starts.push(args)
-    }
-    stop() {}
-    abort() {}
-  }
-  return { Native, made }
-}
-
-const browserResult = (isFinal: boolean, transcript: string, confidence: number) =>
-  Object.assign([{ transcript, confidence }], { isFinal })
-
-describe('the browser recogniser', () => {
-  afterEach(() => vi.unstubAllGlobals())
-
-  function listen() {
-    const { Native, made } = fakeRecognitionClass()
-    vi.stubGlobal('window', { webkitSpeechRecognition: Native, speechSynthesis: {} })
-    const backend = createBrowserRecognition()
-    const got: RecognitionEvent[] = []
-    backend.onresult = (e) => got.push(e)
-    return { native: made[0], got }
-  }
-
-  it('hands over unfinished text whole, with the pieces Chrome sent it in (recorded)', () => {
-    const { native, got } = listen()
-
-    native.onresult?.({
-      resultIndex: 0,
-      results: [browserResult(false, 'what does he do', 0.9), browserResult(false, ' at his current job', 0.01)],
-    })
-
-    expect(got).toEqual([
-      {
-        transcript: 'what does he do at his current job',
-        confidence: 0.9,
-        isFinal: false,
-        parts: [
-          { transcript: 'what does he do', confidence: 0.9 },
-          { transcript: ' at his current job', confidence: 0.01 },
-        ],
-      },
-    ])
-  })
-
-  it('hands over each new final once, then whatever is still unfinished', () => {
-    const { native, got } = listen()
-
-    native.onresult?.({
-      resultIndex: 1,
-      results: [
-        browserResult(true, 'what does he do', 0.96),
-        browserResult(true, ' tell me about the project', 0.94),
-        browserResult(false, ' and', 0.01),
-      ],
-    })
-
-    expect(got).toEqual([
-      { transcript: ' tell me about the project', confidence: 0.94, isFinal: true },
-      { transcript: ' and', confidence: 0.01, isFinal: false, parts: [{ transcript: ' and', confidence: 0.01 }] },
-    ])
-  })
-
-  it('listens to the cleaned microphone it is given, while that is live', () => {
-    const { Native, made } = fakeRecognitionClass()
-    vi.stubGlobal('window', { webkitSpeechRecognition: Native, speechSynthesis: {} })
-    const track = { kind: 'audio', readyState: 'live' }
-    let current: typeof track | null = track
-    const backend = createBrowserRecognition('en-US', () => current as unknown as MediaStreamTrack)
-    backend.start()
-    track.readyState = 'ended'
-    backend.start()
-    current = null
-    backend.start()
-    expect((made[0] as unknown as { starts: unknown[][] }).starts).toEqual([[track], [], []])
-  })
-
-  it('makes one question of a phrase Chrome delivered in two pieces', async () => {
-    const { Native, made } = fakeRecognitionClass()
-    vi.stubGlobal('window', { webkitSpeechRecognition: Native, speechSynthesis: {} })
-    const ask = scriptedAsk(ANSWER)
-    const loop = createVoiceLoop({ ask, createSynthesis: () => new FakeSynthesis() })
-    loop.start()
-
-    made[0].onresult?.({
-      resultIndex: 0,
-      results: [browserResult(false, 'what does he do', 0.9), browserResult(false, ' at his current job', 0.01)],
-    })
-    await vi.advanceTimersByTimeAsync(900)
-
-    expect(ask.calls).toEqual(['what does he do at his current job'])
-    loop.stop()
-  })
-})
 
 /* ═══════════════════════════════════════════════════════════════════════ */
 
@@ -1686,52 +1434,5 @@ describe('the browser voice', () => {
     expect(said.at(-1)).toBeLessThan(text.length)
     synth.spoken[0].onend?.()
     expect(said.at(-1)).toBe(text.length)
-  })
-
-  it('says where the speech will be made', () => {
-    fakeSpeechSynthesis([GERMAN, ON_DEVICE])
-    expect(speechOutput()).toBe('device')
-
-    fakeSpeechSynthesis([GERMAN, ONLINE, ON_DEVICE])
-    expect(speechOutput()).toBe('online')
-
-    // Recorded: Chrome on Linux with no speech engine installed lists only online voices.
-    fakeSpeechSynthesis([ONLINE])
-    expect(speechOutput()).toBe('online')
-
-    fakeSpeechSynthesis([])
-    expect(speechOutput()).toBe('none')
-  })
-})
-
-describe('isSpeechSupported', () => {
-  it('is false when the browser has no speech APIs', () => {
-    expect(isSpeechSupported()).toBe(false)
-  })
-
-  it('is true only when both recognition and synthesis exist', () => {
-    vi.stubGlobal('window', { webkitSpeechRecognition: function () {}, speechSynthesis: {} })
-    expect(isSpeechSupported()).toBe(true)
-
-    vi.stubGlobal('window', { webkitSpeechRecognition: function () {} })
-    expect(isSpeechSupported()).toBe(false)
-
-    vi.stubGlobal('window', { speechSynthesis: {} })
-    expect(isSpeechSupported()).toBe(false)
-
-    vi.unstubAllGlobals()
-  })
-
-  it('is false in Safari, whose recogniser this loop was not built for', () => {
-    // Safari has had webkitSpeechRecognition since 14.1; the spec sends it to typing.
-    vi.stubGlobal('window', { webkitSpeechRecognition: function () {}, speechSynthesis: {} })
-
-    vi.stubGlobal('navigator', { vendor: 'Apple Computer, Inc.' })
-    expect(isSpeechSupported()).toBe(false)
-
-    vi.stubGlobal('navigator', { vendor: 'Google Inc.' })
-    expect(isSpeechSupported()).toBe(true)
-
-    vi.unstubAllGlobals()
   })
 })

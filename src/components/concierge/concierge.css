@@ -493,10 +493,6 @@ html:not([data-motion='reduced']) .cg-caret p::after {
   color: var(--ink-2);
 }
 
-.cg-note {
-  flex: 1 1 18em;
-}
-
 .cg-actions {
   display: flex;
   flex-wrap: wrap;

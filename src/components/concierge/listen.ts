@@ -1,14 +1,13 @@
 /**
- * Hosted listening: what the voice loop hears through when the browser's own
- * recogniser cannot reach its service.
+ * How the voice loop hears: ElevenLabs' realtime transcription.
  *
- * Chrome's recogniser sends the microphone to Google. On a network that blocks
- * that, it opens the microphone and then fails with `network` a second later,
- * every time (recorded on a visitor's desktop Chrome, 2026-12-16). The loop then
- * moves here: ElevenLabs' realtime transcription, reached by a WebSocket the
- * page opens itself with a single-use token from the `concierge-listen`
- * function, so the audio goes straight to ElevenLabs and the API key stays on
- * the server.
+ * Reached by a WebSocket the page opens itself with a single-use token from the
+ * `concierge-listen` function, so the audio goes straight to ElevenLabs and the
+ * API key stays on the server. It used to stand in only where Chrome's own
+ * recogniser could not reach Google's service (recorded on a visitor's desktop
+ * Chrome, 2026-12-16); since 2026-12-18 it is the only one, at the owner's
+ * choice: one company hears and speaks, and it works in every browser with a
+ * microphone, not only in Chrome and Edge.
  *
  * It presents the same small interface as the browser's recogniser, so the
  * loop's turn-taking, echo guard and barge-in run unchanged on top of it. Words
@@ -79,6 +78,18 @@ export async function fetchListenTicket(fetchImpl: typeof fetch = fetch): Promis
   }
   if (typeof body?.token !== 'string' || !body.token) throw new ListenError('network')
   return { token: body.token, model: typeof body.model === 'string' && body.model ? body.model : DEFAULT_MODEL }
+}
+
+/** Whether this browser can listen this way: a microphone, an audio worklet to
+ *  turn it into PCM, and a WebSocket. Chrome, Edge, Safari and Firefox can. */
+export function canListen(): boolean {
+  if (typeof window === 'undefined' || !window) return false
+  return (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.mediaDevices?.getUserMedia === 'function' &&
+    typeof AudioWorkletNode === 'function' &&
+    typeof WebSocket === 'function'
+  )
 }
 
 /* ── the microphone ─────────────────────────────────────────────────────── */

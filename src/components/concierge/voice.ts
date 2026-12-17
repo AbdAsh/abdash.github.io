@@ -3,11 +3,10 @@
  *
  * This is the part of the concierge worth building carefully, because it is the
  * part being claimed: turn-taking, barge-in, silence detection and interrupt
- * handling implemented against the raw browser speech API rather than rented
- * from a hosted voice platform. Only the hearing can be hired: where the
- * browser's recogniser cannot reach its service, a fallback recogniser (hosted
- * transcription, `listen.ts`) stands in for it behind the same interface, and
- * everything below goes on as before.
+ * handling built in the page rather than rented from a hosted voice platform.
+ * Only the hearing and the voice are hired: ElevenLabs' realtime transcription
+ * (`listen.ts`) behind the recogniser interface below, and its streaming voice
+ * (`speak.ts`) behind the synthesis one.
  *
  * It is written as an explicit state machine — idle → listening → thinking →
  * speaking → listening — rather than as nested callbacks, because the failure
@@ -133,17 +132,8 @@ export interface VoiceLoopOptions {
   /** Interim text the browser rates below this is still being revised, and is
    *  not acted on while the loop is answering. */
   settledFloor?: number
-  createRecognition?: () => RecognitionBackend
-  /**
-   * What to listen through when the browser's recogniser cannot: it fails with
-   * `network` (it opened the microphone and could not reach its service), it
-   * has no service it may use, or its sessions keep dying at once. The loop
-   * moves once per voice session and does not move back. Not for a refused or
-   * missing microphone, which the fallback would need as well.
-   */
-  fallbackRecognition?: () => RecognitionBackend
-  /** Called when the loop moves to the fallback, for what the panel tells the visitor. */
-  onFallback?: () => void
+  /** What hears the visitor: ElevenLabs' realtime transcription on the site (listen.ts). */
+  createRecognition: () => RecognitionBackend
   createSynthesis?: () => SynthesisBackend
   onError?: (e: unknown) => void
   /** Called with each answer token as it streams, for the on-screen transcript. */
@@ -224,19 +214,9 @@ const QUICK_END_MS = 1000
 const RETRY_MS = 300
 /** This many sessions in a row that failed or died at once, and listening is not going to work. */
 const MAX_BARREN_SESSIONS = 3
-/** Errors no retry will cure. The last two are the fallback's: hosted listening
- *  is switched off, or has spent what it may spend. */
-const HOPELESS = new Set([
-  'not-allowed',
-  'service-not-allowed',
-  'audio-capture',
-  'language-not-supported',
-  'voice-off',
-  'voice-limit',
-])
-/** Errors that say the browser's own recogniser cannot work here, while the
- *  microphone can. A fallback recogniser would. */
-const MOVE_ON = new Set(['network', 'service-not-allowed', 'language-not-supported'])
+/** Errors no retry will cure: the microphone refused or missing, and listening
+ *  switched off or out of what it may spend. */
+const HOPELESS = new Set(['not-allowed', 'audio-capture', 'voice-off', 'voice-limit'])
 
 /* ── text helpers ───────────────────────────────────────────────────────── */
 
@@ -431,7 +411,7 @@ function ownOpening(words: string[], text: string, sentenceStarts: ReadonlySet<n
 export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
   const silenceMs = opts.silenceMs ?? DEFAULT_SILENCE_MS
   const settledFloor = opts.settledFloor ?? DEFAULT_SETTLED_FLOOR
-  const makeRecognition = opts.createRecognition ?? createBrowserRecognition
+  const makeRecognition = opts.createRecognition
   const makeSynthesis = opts.createSynthesis ?? createBrowserSynthesis
 
   let state: VoiceState = 'idle'
@@ -487,9 +467,6 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
   let barrenSessions = 0
   /** The error that made the last of them fail, if one did: what giving up reports. */
   let lastError: string | null = null
-  /** What the next recogniser is made with, and whether that is the fallback. */
-  let makeNext = makeRecognition
-  let movedOn = false
 
   const stateCbs = new Set<(s: VoiceState) => void>()
   const transcriptCbs = new Set<(text: string, final: boolean) => void>()
@@ -561,7 +538,7 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
     retryTimer = null
     if (!active) return
     if (!recognition) {
-      recognition = makeNext()
+      recognition = makeRecognition()
       recognition.onresult = handleResult
       recognition.onend = handleEnd
       recognition.onerror = handleError
@@ -597,7 +574,6 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
     // loop behind a panel that says "Listening".
     barrenSessions += 1
     if (barrenSessions >= MAX_BARREN_SESSIONS) {
-      if (moveOn()) return
       giveUp(lastError ?? 'unavailable')
       return
     }
@@ -608,10 +584,6 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
     if (!active) return
     // 'no-speech' and 'aborted' are routine; onend follows and restarts us.
     if (e.error === 'no-speech' || e.error === 'aborted') return
-    // Measured on a visitor's Chrome: `network` 0.9 s after every start, the
-    // microphone open and nothing ever heard. No retry cures that, and the
-    // fallback does: move at once rather than after three failures.
-    if (MOVE_ON.has(e.error) && moveOn()) return
     if (HOPELESS.has(e.error)) {
       giveUp(e.error)
       return
@@ -619,42 +591,6 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
     sessionFailed = true
     lastError = e.error
     opts.onError?.(new RecognitionError(e.error, false))
-  }
-
-  /**
-   * Listen through the fallback from now on. False when there is none, or the
-   * loop is already on it.
-   *
-   * The recogniser being left is cut off first: its own `onend` and any late
-   * result belong to a session the loop has walked away from. The turn buffer
-   * stays, so words it had started hearing are joined by what the fallback
-   * hears next.
-   */
-  function moveOn(): boolean {
-    if (movedOn || !opts.fallbackRecognition) return false
-    movedOn = true
-    const left = recognition
-    recognition = null
-    if (left) {
-      left.onresult = null
-      left.onend = null
-      left.onerror = null
-      try {
-        left.abort()
-      } catch {
-        // Already stopped, which is all that was wanted.
-      }
-    }
-    if (retryTimer !== null) {
-      clearTimeout(retryTimer)
-      retryTimer = null
-    }
-    makeNext = opts.fallbackRecognition
-    barrenSessions = 0
-    lastError = null
-    opts.onFallback?.()
-    startRecognition()
-    return true
   }
 
   /** Listening is not going to work. Stop, then say why. */
@@ -986,9 +922,6 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
     active = true
     barrenSessions = 0
     lastError = null
-    // Each voice session tries the browser's own recogniser first.
-    makeNext = makeRecognition
-    movedOn = false
     clearTurnBuffer()
     setState('listening')
     startRecognition()
@@ -1053,122 +986,7 @@ export function createVoiceLoop(opts: VoiceLoopOptions): VoiceLoop {
   }
 }
 
-/* ── browser backends ───────────────────────────────────────────────────── */
-
-interface SpeechRecognitionCtor {
-  new (): {
-    lang: string
-    continuous: boolean
-    interimResults: boolean
-    maxAlternatives: number
-    start(track?: MediaStreamTrack): void
-    stop(): void
-    abort(): void
-    onresult: ((e: unknown) => void) | null
-    onend: (() => void) | null
-    onerror: ((e: unknown) => void) | null
-  }
-}
-
-function recognitionCtor(): SpeechRecognitionCtor | null {
-  if (typeof window === 'undefined') return null
-  const w = window as unknown as Record<string, unknown>
-  const ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition
-  return typeof ctor === 'function' ? (ctor as SpeechRecognitionCtor) : null
-}
-
-/**
- * Can this browser run the voice loop?
- *
- * Both halves are required. Firefox has synthesis but no recognition. Safari
- * has had a prefixed recogniser since 14.1, but it is a different service with
- * different habits, and this loop was built and measured against Chromium's;
- * the spec sends Safari to the typed conversation. Every browser on iOS is
- * Safari underneath, and reports the same vendor.
- */
-export function isSpeechSupported(): boolean {
-  if (typeof window === 'undefined') return false
-  if (typeof navigator !== 'undefined' && navigator.vendor === 'Apple Computer, Inc.') return false
-  const w = window as unknown as Record<string, unknown>
-  return recognitionCtor() !== null && w.speechSynthesis !== undefined
-}
-
-/**
- * The browser's own recogniser.
- *
- * `track` is the microphone to listen to, already through the browser's noise
- * suppression and echo cancellation. Left to itself Chrome's recogniser opens
- * the microphone raw, so room noise and the agent's own voice from the speakers
- * go straight to Google's service. Chrome takes a track from version 135; an
- * older browser ignores it and opens the microphone as before.
- */
-export function createBrowserRecognition(
-  lang = 'en-US',
-  track?: () => MediaStreamTrack | null,
-): RecognitionBackend {
-  const Ctor = recognitionCtor()
-  if (!Ctor) throw new Error('SpeechRecognition is not available in this browser')
-
-  const native = new Ctor()
-  native.lang = lang
-  native.continuous = true
-  native.interimResults = true
-  native.maxAlternatives = 1
-
-  const backend: RecognitionBackend = {
-    start: () => {
-      const clean = track?.()
-      if (clean && clean.readyState === 'live') native.start(clean)
-      else native.start()
-    },
-    stop: () => native.stop(),
-    abort: () => native.abort(),
-    onresult: null,
-    onend: null,
-    onerror: null,
-  }
-
-  native.onresult = (event: unknown) => {
-    const e = event as {
-      resultIndex: number
-      results: ArrayLike<
-        ArrayLike<{ transcript: string; confidence: number }> & { isFinal: boolean }
-      >
-    }
-
-    // Finals: only those added since the last event. Earlier ones were already
-    // delivered, and re-reading them is a source of duplicate finals.
-    for (let i = e.resultIndex; i < e.results.length; i++) {
-      const result = e.results[i]
-      const alt = result?.[0]
-      if (!alt || result.isFinal !== true) continue
-      backend.onresult?.({ transcript: alt.transcript, confidence: alt.confidence ?? 0, isFinal: true })
-    }
-
-    // Everything not yet final is one piece of speech, however many results the
-    // browser spreads it over. Chrome uses two: delivered one at a time, the
-    // second replaced the first, and a question was asked as its last few words.
-    const parts: Array<{ transcript: string; confidence: number }> = []
-    for (let i = 0; i < e.results.length; i++) {
-      const result = e.results[i]
-      const alt = result?.[0]
-      if (!alt || result.isFinal === true) continue
-      parts.push({ transcript: alt.transcript, confidence: alt.confidence ?? 0 })
-    }
-    if (parts.length === 0) return
-    backend.onresult?.({
-      transcript: parts.map((part) => part.transcript).join(''),
-      confidence: Math.max(...parts.map((part) => part.confidence)),
-      isFinal: false,
-      parts,
-    })
-  }
-  native.onend = () => backend.onend?.()
-  native.onerror = (e: unknown) =>
-    backend.onerror?.({ error: String((e as { error?: unknown })?.error ?? 'unknown') })
-
-  return backend
-}
+/* ── the browser's voice, where the natural one cannot be had ─────────── */
 
 /** An utterance that has not started by now is not going to. Measured: a voice
  *  fetched over the network starts about 600 ms after it is asked. */
@@ -1192,7 +1010,7 @@ function browserSynthesis(): SpeechSynthesis | null {
  * robotic (the owner's complaint, 2026-12-17), so they come after; among them
  * the visitor's own default, since on a Mac set to a British voice the first
  * American one in the list is a novelty voice. The better voices are made on
- * the browser maker's servers, which `speechOutput` reports.
+ * the browser maker's servers.
  */
 function pickVoice(synth: SpeechSynthesis, lang: string): SpeechSynthesisVoice | null {
   const voices = typeof synth.getVoices === 'function' ? synth.getVoices() : []
@@ -1217,21 +1035,6 @@ function pickVoice(synth: SpeechSynthesis, lang: string): SpeechSynthesisVoice |
 /** How fast a browser voice gets through a sentence, for one that does not say.
  *  Measured: about 70 ms a character at the rate below. */
 const SPEECH_MS_PER_CHAR_SAID = 70
-
-/**
- * Where an answer will be turned into sound.
- *
- * `device`: by a voice installed on the visitor's machine. `online`: the
- * browser has voices but none of its own for this language, so it sends the
- * text to its provider (Chrome on Linux without a speech engine lists only
- * Google's). `none`: the browser lists no voices, which is also what it says
- * before it has loaded them; ask again on `voiceschanged`.
- */
-export function speechOutput(lang = 'en-US'): 'device' | 'online' | 'none' {
-  const synth = browserSynthesis()
-  if (!synth || typeof synth.getVoices !== 'function' || synth.getVoices().length === 0) return 'none'
-  return pickVoice(synth, lang)?.localService ? 'device' : 'online'
-}
 
 export function createBrowserSynthesis(lang = 'en-US'): SynthesisBackend {
   const synth = browserSynthesis()

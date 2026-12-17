@@ -25,8 +25,8 @@
   position: relative;
   display: grid;
   place-items: center;
-  inline-size: 64px;
-  block-size: 64px;
+  inline-size: 76px;
+  block-size: 76px;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -59,8 +59,8 @@
   inset-inline-end: -3px;
   display: grid;
   place-items: center;
-  inline-size: 26px;
-  block-size: 26px;
+  inline-size: 28px;
+  block-size: 28px;
   border-radius: 50%;
   background: var(--accent);
   color: var(--on-accent);
@@ -123,6 +123,22 @@ html[data-motion='reduced'] .as-panel {
     visibility 0s linear var(--t-fast);
 }
 
+/* The one line under the question field: whose voice it is, as ElevenLabs' free plan asks. */
+.as-panel .cg-credit {
+  margin-inline-end: auto;
+  font-size: 0.8125rem;
+  color: var(--ink-3);
+}
+
+.as-panel .cg-credit a {
+  color: inherit;
+  text-underline-offset: 2px;
+}
+
+.as-panel .cg-credit a:hover {
+  color: var(--accent-ink);
+}
+
 /* The conversation fills the panel; only the transcript scrolls. */
 .as-panel .cg {
   display: flex;
@@ -169,12 +185,9 @@ html[data-motion='reduced'] .as-panel {
   font-size: 0.8125rem;
 }
 
-.as-panel .cg-note {
-  flex-basis: 100%;
-}
-
+/* The footer is one row: the credit, then what the screen can do next. */
 .as-panel .cg-actions {
-  margin-inline-start: 0;
+  margin-inline-start: auto;
 }
 
 /* On a phone the panel is a sheet from the bottom, and the launcher steps aside for it. */

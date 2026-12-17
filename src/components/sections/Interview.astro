@@ -58,12 +58,13 @@ import T from '../T.astro'
 
 <script is:inline>
   ;(function () {
-    // The voice loop runs in Chromium; elsewhere the card offers typing only.
+    // Voice needs a microphone, an audio worklet and a WebSocket (as listen.ts
+    // canListen); without them the card offers typing only.
     var w = window
     var voice =
-      ('SpeechRecognition' in w || 'webkitSpeechRecognition' in w) &&
-      'speechSynthesis' in w &&
-      !/apple/i.test(navigator.vendor || '')
+      !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) &&
+      typeof w.AudioWorkletNode === 'function' &&
+      typeof w.WebSocket === 'function'
     if (!voice) {
       var talk = document.querySelector('[data-assistant="voice"]')
       if (talk) talk.hidden = true
