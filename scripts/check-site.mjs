@@ -421,25 +421,27 @@ const checks = {
   },
 
   async 'a prepared question is answered in writing and never touches the microphone'() {
-    const { context, page, sent } = await agentPage({ mic: 'allow' })
+    const { context, page, sent } = await agentPage()
     await page.locator('.cg-chip').first().click()
     await page.waitForFunction((text) => document.querySelector('.cg-msg-assistant')?.textContent.includes(text), ANSWER)
     const state = await page.evaluate(() => ({
-      starts: window.__mic.starts,
+      asked: window.__media.asked,
+      listening: window.__listening(),
       status: document.querySelector('.cg-state').textContent.trim(),
-      asked: [...document.querySelectorAll('.cg-msg-user')].length,
+      questions: [...document.querySelectorAll('.cg-msg-user')].length,
     }))
-    assert(state.starts === 0, 'choosing a question started the microphone')
+    assert(state.asked === 0 && state.listening === 0, 'choosing a question opened the microphone')
     assert(state.status === 'Typed', `the panel is on "${state.status}", not the typed screen`)
-    assert(sent.length === 1 && state.asked === 1, `the question was sent ${sent.length} times and shown ${state.asked} times`)
+    assert(sent.length === 1 && state.questions === 1, `the question was sent ${sent.length} times and shown ${state.questions} times`)
     await context.close()
   },
 
-  async 'a refused microphone moves the conversation to typing, and the form there works'() {
-    const { context, page, sent } = await agentPage({ mic: 'deny' })
+  async 'a refused microphone moves the conversation to typing before anything listens, and the form there works'() {
+    const { context, page, sent, tickets } = await agentPage({ mic: 'deny' })
     await page.locator('.cg-start').click()
-    await page.waitForFunction(() => document.querySelector('.cg-state').textContent.trim() === 'Typed')
+    await agentState(page, 'Typed')
     assert(/microphone/i.test(await page.locator('.cg-alert').first().innerText()), 'nothing says the microphone was refused')
+    assert(tickets.listen === 0, 'a listening session was asked for without a microphone')
     assert(sent.length === 0, 'a refused microphone sent a question nobody asked')
     await page.locator('.cg-input').fill('What does he do?')
     await page.locator('.cg-form button').click()
@@ -448,20 +450,21 @@ const checks = {
     await context.close()
   },
 
-  async 'with no microphone, or recognition that keeps failing, voice ends in typing instead of restarting for ever'() {
-    for (const [mic, notice] of [
-      ['none', /no microphone/i],
-      ['flaky', /not responding/i],
+  async 'with no microphone, listening switched off, or sessions that keep failing, voice ends in typing instead of retrying for ever'() {
+    for (const [mic, listen, notice] of [
+      ['none', 'on', /no microphone/i],
+      ['allow', 'off', /not responding/i],
+      ['allow', 'limit', /limit/i],
+      ['allow', 'flaky', /could not reach/i],
     ]) {
-      const { context, page } = await agentPage({ mic })
+      const { context, page, tickets } = await agentPage({ mic, listen })
       await page.locator('.cg-start').click()
-      await page.waitForFunction(() => document.querySelector('.cg-state').textContent.trim() === 'Typed')
+      await agentState(page, 'Typed')
       const said = await page.locator('.cg-alert').first().innerText()
-      assert(notice.test(said), `${mic}: the notice says "${said}"`)
-      const starts = await page.evaluate(() => window.__mic.starts)
-      await page.waitForTimeout(300)
-      const later = await page.evaluate(() => window.__mic.starts)
-      assert(later === starts && starts <= 4, `${mic}: recognition was started ${starts} times and then ${later - starts} more`)
+      assert(notice.test(said), `${mic}/${listen}: the notice says "${said}"`)
+      const asked = tickets.listen
+      await page.waitForTimeout(1500)
+      assert(tickets.listen === asked && asked <= 4, `${mic}/${listen}: ${asked} listening sessions were asked for, then ${tickets.listen - asked} more`)
       await page.locator('.cg-input').fill('What does he do?')
       await page.locator('.cg-form button').click()
       await page.waitForFunction((text) => document.querySelector('.cg-msg-assistant')?.textContent.includes(text), ANSWER)
@@ -469,67 +472,57 @@ const checks = {
     }
   },
 
-  async 'where the recogniser cannot reach its service, the agent listens through ElevenLabs instead'() {
-    const { context, page, sent } = await agentPage({ mic: 'flaky', hosted: 'on' })
-    await page.locator('.cg-start').click()
-    await page.waitForFunction(() => window.__socket?.url)
+  async 'the agent listens through ElevenLabs, on the cleaned microphone, and answers what it hears'() {
+    const { context, page, sent } = await agentPage()
+    await startTalking(page)
     const url = new URL(await page.evaluate(() => window.__socket.url))
     assert(url.host === 'api.elevenlabs.io', `the socket went to ${url.host}`)
     assert(url.searchParams.get('token') === 'sutkn_check', 'the socket was not opened with the ticket')
     assert(url.searchParams.get('audio_format') === 'pcm_16000', `the audio is ${url.searchParams.get('audio_format')}`)
-    assert(/ElevenLabs/.test(await page.locator('.cg-note').innerText()), 'the note does not say the audio goes to ElevenLabs')
-
-    await page.evaluate(() => window.__socket.open())
+    assert(/ElevenLabs/.test(await page.locator('.cg-credit').innerText()), 'the panel does not credit ElevenLabs')
     // The microphone's audio is on its way, a tenth of a second at a time.
     await page.waitForFunction(() => window.__socket.chunks >= 3)
     await page.evaluate(() => {
-      window.__socket.say({ message_type: 'partial_transcript', text: 'what does he do' })
-      window.__socket.say({ message_type: 'committed_transcript', text: 'What does he do?' })
+      window.__hear('what does he do')
+      window.__hear('What does he do?', true)
     })
     await page.waitForFunction((text) => document.querySelector('.cg-msg-assistant')?.textContent.includes(text), ANSWER)
     assert(sent.length === 1 && sent[0].question === 'What does he do?', `asked ${JSON.stringify(sent.map((b) => b.question))}`)
-    assert((await page.locator('.cg-alert').count()) === 0, 'a notice is up although listening moved')
-    assert(
-      (await page.evaluate(() => window.__mic.starts)) === 1,
-      'the browser recogniser was started again after the loop moved off it',
-    )
+    assert((await page.locator('.cg-alert').count()) === 0, 'a notice is up')
+    assert((await page.evaluate(() => window.__listening())) === 1, 'listening was started more than once')
     await context.close()
   },
 
-  async 'a spoken question that Chrome delivers in pieces is asked whole, and once'() {
-    const { context, page, sent } = await agentPage({ mic: 'allow' })
-    await page.locator('.cg-start').click()
-    await page.waitForFunction(() => window.__mic.starts === 1)
-    // As recorded from Chrome: an opening it has settled on and a tail it is
-    // still changing. The turn closes on the silence after them.
-    await page.evaluate(() => window.__mic.hear([['what does he do', 0.9, false], [' at his current job', 0.01, false]]))
+  async 'a spoken question heard in pieces is asked whole, and once'() {
+    const { context, page, sent } = await agentPage()
+    await startTalking(page)
+    // As ElevenLabs reports a question: partials about a second apart, then the commit.
+    await page.evaluate(() => window.__hear('what does he do'))
+    await page.waitForTimeout(900)
+    await page.evaluate(() => window.__hear('what does he do at his current job'))
+    await page.waitForTimeout(600)
+    await page.evaluate(() => window.__hear('What does he do at his current job?', true))
     await page.waitForFunction(() => document.querySelectorAll('.cg-msg-user').length === 1)
-    // And then the recogniser's final for the same words.
-    await page.evaluate(() => window.__mic.hear([['what does he do at his current job', 0.96, true]]))
     await page.waitForTimeout(1500)
-
     const shown = await page.locator('.cg-msg-user').count()
     assert(sent.length === 1, `one spoken question made ${sent.length} requests`)
-    assert(sent[0].question === 'what does he do at his current job', `the question sent was "${sent[0].question}"`)
+    assert(sent[0].question === 'What does he do at his current job?', `the question sent was "${sent[0].question}"`)
     assert(shown === 1, `the transcript shows the visitor ${shown} times`)
     await context.close()
   },
 
   async 'the agent does not interrupt or answer its own voice'() {
-    const { context, page, sent } = await agentPage({ mic: 'allow' })
-    await page.locator('.cg-start').click()
-    await page.waitForFunction(() => window.__mic.starts === 1)
-    await page.evaluate(() => window.__mic.hear([['what does he do', 0.96, true]]))
+    const { context, page, sent } = await agentPage()
+    await startTalking(page)
+    await page.evaluate(() => window.__hear('What does he do?', true))
     await agentState(page, 'Speaking')
-    // The microphone hears the speakers. As recorded: Chrome reports the
-    // agent's sentence back, settled and then final, with high confidence.
+    // The microphone hears the speakers: the service reports the agent's own sentence back.
     await page.evaluate((answer) => {
-      const own = ' ' + answer.toLowerCase().replace(/[.,]/g, '')
-      window.__mic.hear([[own.slice(0, 22), 0.9, false], [own.slice(22, 36), 0.01, false]])
-      window.__mic.hear([[own, 0.96, true]])
+      const own = answer.toLowerCase().replace(/[.,]/g, '')
+      window.__hear(own.slice(0, 22))
+      window.__hear(answer, true)
     }, ANSWER)
     await page.waitForTimeout(1500)
-
     const state = await page.evaluate(() => ({
       status: document.querySelector('.cg-state').textContent.trim(),
       visitor: document.querySelectorAll('.cg-msg-user').length,
@@ -540,9 +533,8 @@ const checks = {
   },
 
   async 'Stop ends the answer, and the agent goes on listening'() {
-    const { context, page, sent } = await agentPage({ mic: 'allow' })
-    await page.locator('.cg-start').click()
-    await page.waitForFunction(() => window.__mic.starts === 1)
+    const { context, page, sent } = await agentPage()
+    await startTalking(page)
     const stop = page.getByRole('button', { name: 'Stop', exact: true })
     assert(await stop.isDisabled(), 'Stop is offered with nothing to stop')
     await page.locator('.cg-input').fill('What does he do?')
@@ -553,26 +545,25 @@ const checks = {
     await agentState(page, 'Listening')
     const state = await page.evaluate(() => ({
       answers: [...document.querySelectorAll('.cg-msg-assistant')].map((m) => m.textContent),
-      starts: window.__mic.starts,
+      listening: window.__listening(),
     }))
     assert(state.answers.length === 1 && state.answers[0].includes(ANSWER), 'the answer that was stopped is not in the transcript')
-    assert(state.starts === 1, `stopping the answer restarted the microphone (${state.starts} starts)`)
+    assert(state.listening === 1, `stopping the answer started listening again (${state.listening} sessions)`)
     assert(await stop.isDisabled(), 'Stop is still offered after it was used')
     assert(sent.length === 1, `${sent.length} requests for one question`)
     await context.close()
   },
 
-  async 'a question the visitor stopped is not asked again when the microphone then fails'() {
-    const { context, page, sent } = await agentPage({ mic: 'allow', delay: 1500 })
-    await page.locator('.cg-start').click()
-    await page.waitForFunction(() => window.__mic.starts === 1)
+  async 'a question the visitor stopped is not asked again when listening then stops for good'() {
+    const { context, page, sent } = await agentPage({ delay: 1500 })
+    await startTalking(page)
     await page.locator('.cg-input').fill('What does he do?')
     await page.locator('.cg-form button').click()
     await agentState(page, 'Thinking')
     await page.getByRole('button', { name: 'Stop', exact: true }).click()
     await agentState(page, 'Listening')
 
-    await page.evaluate(() => window.__mic.refuse())
+    await page.evaluate(() => window.__socket.say({ message_type: 'auth_error', error: 'The token was not accepted.' }))
     await agentState(page, 'Typed')
     await page.waitForTimeout(2500)
     const asked = await page.locator('.cg-msg-user').count()
@@ -580,45 +571,39 @@ const checks = {
     await context.close()
   },
 
-  async 'Safari is given the typed conversation, and the note says where speech is made'() {
-    // Safari has a recogniser of its own kind; the voice loop was built for Chromium's.
+  async 'voice is offered in any browser that can listen, Safari included, and typing where it cannot'() {
     {
-      const { context, page, sent } = await agentPage({ mic: 'allow', vendor: 'Apple Computer, Inc.' })
-      await page.waitForSelector('.cg-chip')
-      assert((await page.locator('.cg-start').count()) === 0, 'Safari is offered the microphone')
-      await page.locator('.cg-chip').first().click()
-      await page.waitForFunction((text) => document.querySelector('.cg-msg-assistant')?.textContent.includes(text), ANSWER)
-      const note = await page.locator('.cg-note').innerText()
-      assert(/Chrome and Edge/.test(note), `the note does not say where voice works: "${note}"`)
-      assert(sent.length === 1, `${sent.length} requests for one question`)
+      const { context, page } = await agentPage({ vendor: 'Apple Computer, Inc.' })
+      // Safari can listen this way: the panel offers the microphone.
+      await page.waitForSelector('.cg-start')
       await context.close()
     }
-    for (const [voices, claim, wrong] of [
-      [[{ name: 'Samantha', lang: 'en-US', localService: true }], /by a voice on your device/, /provider, which is sent/],
-      // Chrome on Linux with no speech engine: recorded, every voice it lists is an online one.
-      [[{ name: 'Google US English', lang: 'en-US', localService: false }], /provider, which is sent the text/, /a voice on your device/],
-    ]) {
-      const { context, page } = await agentPage({ mic: 'allow', voices })
-      await page.waitForSelector('.cg-start')
-      const note = await page.locator('.cg-note').innerText()
-      assert(claim.test(note) && !wrong.test(note), `with ${voices[0].name}, the note says: "${note}"`)
-      assert(/ElevenLabs voice, so their text goes to ElevenLabs/.test(note), `the note does not say who speaks the answers: "${note}"`)
+    {
+      const { context, page, sent } = await agentPage({ noVoice: true })
+      await page.waitForSelector('.cg-chip')
+      assert((await page.locator('.cg-start').count()) === 0, 'a browser that cannot listen is offered the microphone')
+      assert((await page.locator('.cg-credit').count()) === 0, 'a typed-only panel credits a voice it does not use')
+      await page.locator('.cg-chip').first().click()
+      await page.waitForFunction((text) => document.querySelector('.cg-msg-assistant')?.textContent.includes(text), ANSWER)
+      assert(sent.length === 1, `${sent.length} requests for one question`)
+      await page.locator('.cg-close').click()
+      await page.evaluate(() => document.querySelector('.call').scrollIntoView({ block: 'center', behavior: 'instant' }))
+      assert(!(await page.locator('[data-assistant="voice"]').isVisible()), 'the card offers talking where the page cannot listen')
       await context.close()
     }
   },
 
   async 'a question typed over a spoken answer keeps that answer, on screen and in what the model is sent'() {
-    const { context, page, sent } = await agentPage({ mic: 'allow' })
-    await page.locator('.cg-start').click()
-    await page.waitForFunction(() => window.__mic.starts === 1)
+    const { context, page, sent } = await agentPage()
+    await startTalking(page)
     await page.locator('.cg-input').fill('What does he do?')
     await page.locator('.cg-form button').click()
     // The stand-in voice never finishes a sentence, so the answer is still being spoken.
-    await page.waitForFunction(() => document.querySelector('.cg-state').textContent.trim() === 'Speaking')
+    await agentState(page, 'Speaking')
     await page.locator('.cg-input').fill('And before that?')
     await page.locator('.cg-form button').click()
     await page.waitForFunction(() => document.querySelectorAll('.cg-msg-assistant').length === 2)
-    await page.waitForFunction(() => document.querySelector('.cg-state').textContent.trim() === 'Speaking')
+    await agentState(page, 'Speaking')
 
     const shown = await page.evaluate(() =>
       [...document.querySelectorAll('.cg-msg')].map((m) => (m.classList.contains('cg-msg-user') ? 'visitor' : 'agent')),
@@ -634,12 +619,12 @@ const checks = {
   },
 
   async 'an answer still arriving when the visitor switches to voice is kept'() {
-    const { context, page } = await agentPage({ mic: 'allow', stallAfter: 4 })
+    const { context, page } = await agentPage({ stallAfter: 4 })
     await page.locator('.cg-input').fill('What does he do?')
     await page.locator('.cg-form button').click()
     await page.waitForFunction(() => document.querySelector('.cg-msg-assistant')?.textContent.includes('He is a Senior'))
     await page.locator('.cg-actions button', { hasText: 'Switch to voice' }).click()
-    await page.waitForFunction(() => window.__mic.starts === 1)
+    await page.waitForFunction(() => window.__listening() === 1)
     const kept = await page.evaluate(() => ({
       answers: [...document.querySelectorAll('.cg-msg-assistant')].map((m) => m.textContent),
       dropped: window.__net.aborted,
@@ -649,15 +634,12 @@ const checks = {
     await context.close()
   },
 
-  async 'a question in flight when the microphone is refused is still answered, once'() {
-    // The permission prompt can be answered late: the visitor is on the voice
-    // screen, picks a question, and only then blocks the microphone.
-    const { context, page, sent } = await agentPage({ mic: 'allow', delay: 700 })
-    await page.locator('.cg-start').click()
-    await page.waitForFunction(() => window.__mic.starts === 1)
+  async 'a question in flight when listening stops for good is still answered, once'() {
+    const { context, page, sent } = await agentPage({ delay: 700 })
+    await startTalking(page)
     await page.locator('.cg-chip').first().click()
     await page.waitForFunction(() => document.querySelector('.cg-msg-user') !== null)
-    await page.evaluate(() => window.__mic.refuse())
+    await page.evaluate(() => window.__socket.say({ message_type: 'auth_error', error: 'The token was not accepted.' }))
     await page.waitForFunction((text) => document.querySelector('.cg-msg-assistant')?.textContent.includes(text), ANSWER)
     const shown = await page.evaluate(() => ({
       status: document.querySelector('.cg-state').textContent.trim(),
@@ -703,10 +685,9 @@ const checks = {
   },
 
   async 'answers are spoken in the natural voice, with the words on screen as they are said'() {
-    const { context, page, sent } = await agentPage({ mic: 'allow', speak: 'on' })
-    await page.locator('.cg-start').click()
-    await page.waitForFunction(() => window.__mic.starts === 1)
-    await page.evaluate(() => window.__mic.hear([['what does he do', 0.96, true]]))
+    const { context, page, sent } = await agentPage({ speak: 'on' })
+    await startTalking(page)
+    await page.evaluate(() => window.__hear('What does he do?', true))
     await page.waitForFunction(() => window.__voice?.url)
     const url = new URL(await page.evaluate(() => window.__voice.url))
     assert(url.host === 'api.elevenlabs.io', `the voice connected to ${url.host}`)
@@ -732,29 +713,16 @@ const checks = {
     const answers = await page.evaluate(() => [...document.querySelectorAll('.cg-msg-assistant')].map((m) => m.textContent))
     assert(answers.length === 1 && answers[0].includes(ANSWER), `the transcript holds ${JSON.stringify(answers)}`)
     assert(sent.length === 1, `${sent.length} requests for one question`)
-    assert(/ElevenLabs voice/.test(await page.locator('.cg-note').innerText()), 'the note does not say who speaks the answers')
     await context.close()
   },
 
-  async 'where the natural voice cannot be had, the browser speaks and the note says so'() {
-    const { context, page } = await agentPage({ mic: 'allow', voices: [{ name: 'Samantha', lang: 'en-US', localService: true }] })
-    await page.locator('.cg-start').click()
-    await page.waitForFunction(() => window.__mic.starts === 1)
-    await page.evaluate(() => window.__mic.hear([['what does he do', 0.96, true]]))
+  async 'where the natural voice cannot be had, the browser speaks the answer'() {
+    const { context, page } = await agentPage({ voices: [{ name: 'Samantha', lang: 'en-US', localService: true }] })
+    await startTalking(page)
+    await page.evaluate(() => window.__hear('What does he do?', true))
     await agentState(page, 'Speaking')
-    const note = await page.locator('.cg-note').innerText()
-    assert(/Answers are spoken by a voice on your device/.test(note), `the note says: "${note}"`)
     // The browser's voice reports no words, so the caption goes at its usual pace.
     await page.waitForFunction(() => (document.querySelector('.cg-caret p')?.textContent ?? '').length > 3)
-    await context.close()
-  },
-
-  async 'a microphone refused at the browser prompt moves to typing before anything listens'() {
-    const { context, page } = await agentPage({ mic: 'allow', media: 'deny' })
-    await page.locator('.cg-start').click()
-    await agentState(page, 'Typed')
-    assert(/microphone/i.test(await page.locator('.cg-alert').first().innerText()), 'nothing says the microphone was refused')
-    assert((await page.evaluate(() => window.__mic.starts)) === 0, 'recognition started without a microphone')
     await context.close()
   },
 
@@ -801,106 +769,65 @@ async function agentState(page, wanted) {
     state: document.querySelector('.cg-state')?.textContent.trim(),
     alert: document.querySelector('.cg-alert')?.textContent ?? null,
     turns: document.querySelectorAll('.cg-msg').length,
-    starts: window.__mic?.starts,
+    listening: window.__listening?.(),
   }))
   throw new Error(`the agent never reached "${wanted}": ${JSON.stringify(now)}`)
 }
 
 /**
- * The agent's panel with the network, the microphone and the voice all stood in for.
+ * The agent's panel with the network, the microphone and the voices all stood in for.
  *
- * `mic` decides what the stand-in speech recognition does when started: 'allow'
- * starts listening, 'deny' refuses at once, the way a blocked permission does,
- * 'none' reports that there is no microphone, and 'flaky' fails with a network
- * error every time. `window.__mic.refuse()` refuses later, for a prompt answered
- * late. The real one cannot be used: a headless browser has no microphone to
- * offer or refuse.
+ * `mic` is what the browser's microphone prompt does: 'allow', 'deny' (refused,
+ * as a blocked permission is) or 'none' (no microphone). A headless browser has
+ * no microphone; the one allowed here hears silence.
  *
- * `window.__mic.hear(pieces)` makes the recogniser report speech, in the shape
- * Chrome uses: each piece is [transcript, confidence, final], and the pieces not
- * yet final replace the ones before them. That is how a spoken turn, and the
- * agent's own voice coming back through the microphone, are played to the loop.
+ * `listen` is ElevenLabs' realtime transcription: 'on' hands out a ticket and the
+ * socket opens at once; 'off' and 'limit' are the ticket function saying it is
+ * not set up or out of allowance; 'flaky' hands out tickets whose sockets fail
+ * the moment they open. `window.__hear(text, final)` speaks for the service: a
+ * partial transcript, or a committed one. `window.__listening()` counts the
+ * listening sessions opened, and `window.__media.asked` the microphone prompts.
  *
- * The stand-in voice starts a sentence and never finishes it, so an answer stays
- * "being spoken" until something interrupts it. `voices` is what the browser
- * lists as its voices, and `vendor` who it says made it (Safari's is Apple).
+ * `speak: 'on'` hands out tickets for the natural voice (its socket is
+ * `window.__voice`); 'off', the default, says it is not set up, and answers are
+ * spoken by a stand-in browser voice that starts a sentence and never finishes
+ * it, so an answer stays "being spoken" until something interrupts it. `voices`
+ * is what that browser lists, and `vendor` who it says made it.
  *
- * `stallAfter` swaps the network stand-in for one inside the page that sends the
- * answer a word at a time and stops after that many words, which is the only way
- * to be in the middle of an answer for as long as a check needs.
- *
- * `hosted` is what the hosted listening (ElevenLabs, used when the recogniser
- * fails with a network error) finds: 'off' by default, the token function's
- * answer when it is not set up, or 'on', a token, a microphone made of silence,
- * and a stand-in socket. `window.__socket.say(message)` speaks for the service.
+ * `noVoice` takes away the audio worklet, as an old browser lacks one: no voice.
+ * `stallAfter` sends the answer a word at a time and stops after that many
+ * words; `trickle` sends it a word every 40 ms and then completes it.
  */
 async function agentPage({
-  mic,
+  mic = 'allow',
+  listen = 'on',
   delay = 0,
   stallAfter = null,
   vendor = null,
   voices = [],
-  hosted = 'off',
   speak = 'off',
-  media = 'allow',
   trickle = false,
-}) {
+  noVoice = false,
+} = {}) {
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type' }
   const context = await browser.newContext(DESKTOP)
   const page = await context.newPage()
   const sent = []
+  const tickets = { listen: 0 }
   await page.addInitScript(
-    ({ mode, answer, stallAfter, vendor, voices, media, trickle }) => {
+    ({ mic, listen, answer, stallAfter, vendor, voices, trickle, noVoice }) => {
     if (vendor) Object.defineProperty(Navigator.prototype, 'vendor', { get: () => vendor })
-    const state = {
-      starts: 0,
-      live: null,
-      /** Every result so far, as the browser keeps them: [transcript, confidence, final]. */
-      results: [],
-      refuse: () => state.live?.fail(),
-      /**
-       * The recogniser reports something, in the shape Chrome uses: the finals
-       * so far, then whatever is not final yet, in as many pieces as given.
-       */
-      hear(pieces) {
-        const finals = state.results.filter(([, , final]) => final)
-        state.results = [...finals, ...pieces]
-        const results = state.results.map(([transcript, confidence, final]) =>
-          Object.assign([{ transcript, confidence }], { isFinal: final }),
-        )
-        state.live?.onresult?.({ resultIndex: finals.length, results })
-      },
-    }
-    const failure = { deny: 'not-allowed', none: 'audio-capture', flaky: 'network' }[mode]
-    class Recognition {
-      start() {
-        state.starts++
-        state.live = this
-        if (failure) setTimeout(() => this.fail(failure), 30)
-        else setTimeout(() => this.onstart?.(), 10)
-      }
-      fail(error = 'not-allowed') {
-        this.onerror?.({ error })
-        this.onend?.()
-      }
-      stop() {
-        this.onend?.()
-      }
-      abort() {
-        this.onend?.()
-      }
-    }
-    window.__mic = state
-    window.SpeechRecognition = Recognition
-    window.webkitSpeechRecognition = Recognition
+    if (noVoice) window.AudioWorkletNode = undefined
 
-    // Hosted listening: a microphone that hears silence, and a socket that
-    // records what it is sent and says what a check tells it to.
-    // `media: 'deny'` refuses the microphone at the browser's own prompt, before any recogniser starts.
+    const media = { asked: 0 }
+    window.__media = media
     navigator.mediaDevices.getUserMedia = async () => {
-      if (media === 'deny') throw new DOMException('Permission denied', 'NotAllowedError')
+      media.asked++
+      if (mic === 'deny') throw new DOMException('Permission denied', 'NotAllowedError')
+      if (mic === 'none') throw new DOMException('Requested device not found', 'NotFoundError')
       return new AudioContext().createMediaStreamDestination().stream
     }
+
     window.__sockets = []
     window.WebSocket = class {
       constructor(url) {
@@ -908,9 +835,21 @@ async function agentPage({
         this.chunks = 0
         this.texts = []
         window.__sockets.push(this)
-        // The natural voice has its own socket; `__socket` stays the listening one.
-        if (!url.includes('/stream-input')) window.__socket = this
-        else window.__voice = this
+        if (url.includes('/stream-input')) {
+          window.__voice = this
+          return
+        }
+        window.__socket = this
+        // The service takes the session at once; on a flaky network it is lost as soon as it opens.
+        setTimeout(() => {
+          if (listen === 'flaky') {
+            this.onerror?.()
+            this.onclose?.()
+            return
+          }
+          this.onopen?.()
+          this.say({ message_type: 'session_started', session_id: 'check', config: {} })
+        }, 10)
       }
       send(data) {
         const message = JSON.parse(data)
@@ -927,6 +866,9 @@ async function agentPage({
         this.onmessage?.({ data: JSON.stringify(message) })
       }
     }
+    window.__hear = (text, final = false) =>
+      window.__socket?.say({ message_type: final ? 'committed_transcript' : 'partial_transcript', text })
+    window.__listening = () => window.__sockets.filter((s) => !s.url.includes('/stream-input')).length
 
     const speaking = []
     window.SpeechSynthesisUtterance = class {
@@ -993,18 +935,19 @@ async function agentPage({
       }
     }
     },
-    { mode: mic, answer: ANSWER, stallAfter, vendor, voices, media, trickle },
+    { mic, listen, answer: ANSWER, stallAfter, vendor, voices, trickle, noVoice },
   )
   await page.route('**/concierge-speak', (route) =>
     speak === 'on'
       ? route.fulfill({ status: 200, headers: cors, json: { token: 'sutkn_voice', voiceId: 'voice-check', model: 'eleven_flash_v2_5' } })
       : route.fulfill({ status: 503, headers: cors, json: { error: 'The natural voice is not set up.', reason: 'off' } }),
   )
-  await page.route('**/concierge-listen', (route) =>
-    hosted === 'on'
-      ? route.fulfill({ status: 200, headers: cors, json: { token: 'sutkn_check', model: 'scribe_v2_realtime', sessionSeconds: 300 } })
-      : route.fulfill({ status: 503, headers: cors, json: { error: 'Hosted listening is not set up.', reason: 'off' } }),
-  )
+  await page.route('**/concierge-listen', (route) => {
+    tickets.listen++
+    if (listen === 'off') return route.fulfill({ status: 503, headers: cors, json: { error: 'Hosted listening is not set up.', reason: 'off' } })
+    if (listen === 'limit') return route.fulfill({ status: 429, headers: cors, json: { error: 'Voice has reached its limit for today.', reason: 'site' } })
+    return route.fulfill({ status: 200, headers: cors, json: { token: 'sutkn_check', model: 'scribe_v2_realtime', sessionSeconds: 300 } })
+  })
   await page.route('**/concierge-turn', async (route) => {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
     sent.push(JSON.parse(route.request().postData()))
@@ -1020,7 +963,14 @@ async function agentPage({
   })
   await page.goto(origin + '/#interview', { waitUntil: 'load' })
   await openAssistant(page)
-  return { context, page, sent }
+  return { context, page, sent, tickets }
+}
+
+/** Starts talking, and waits until ElevenLabs is listening. */
+async function startTalking(page) {
+  await page.locator('.cg-start').click()
+  await agentState(page, 'Listening')
+  await page.waitForFunction(() => window.__socket?.chunks > 0)
 }
 
 /** Opens the agent from its launcher in the corner, once it has loaded. */

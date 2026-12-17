@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import type { RecognitionEvent } from './voice'
 import {
+  canListen,
   createHostedRecognition,
   fetchListenTicket,
   ListenError,
@@ -329,5 +330,41 @@ describe('the listening ticket', () => {
     await expect(fetchListenTicket(() => Promise.reject(new TypeError('Failed to fetch')))).rejects.toMatchObject({
       code: 'network',
     })
+  })
+})
+
+describe('canListen', () => {
+  const WS = function () {}
+  const Worklet = function () {}
+  const media = { getUserMedia: () => Promise.resolve({}) }
+
+  it('is true wherever there is a microphone, an audio worklet and a WebSocket: Chrome, Edge, Safari, Firefox', () => {
+    vi.stubGlobal('window', {})
+    vi.stubGlobal('navigator', { mediaDevices: media })
+    vi.stubGlobal('AudioWorkletNode', Worklet)
+    vi.stubGlobal('WebSocket', WS)
+    expect(canListen()).toBe(true)
+    vi.unstubAllGlobals()
+  })
+
+  it('is false without any one of them, and on the server', () => {
+    vi.stubGlobal('window', {})
+    vi.stubGlobal('navigator', {})
+    vi.stubGlobal('AudioWorkletNode', Worklet)
+    vi.stubGlobal('WebSocket', WS)
+    expect(canListen()).toBe(false)
+
+    vi.stubGlobal('navigator', { mediaDevices: media })
+    vi.stubGlobal('AudioWorkletNode', undefined)
+    expect(canListen()).toBe(false)
+
+    vi.stubGlobal('AudioWorkletNode', Worklet)
+    vi.stubGlobal('WebSocket', undefined)
+    expect(canListen()).toBe(false)
+
+    vi.unstubAllGlobals()
+    vi.stubGlobal('window', undefined)
+    expect(canListen()).toBe(false)
+    vi.unstubAllGlobals()
   })
 })

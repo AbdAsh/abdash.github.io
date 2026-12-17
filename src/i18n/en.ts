@@ -85,7 +85,7 @@ const copy: Record<string, string> = {
   'k.iv': 'Interview my AI',
   'iv.h': 'Ask my voice agent about my experience.',
   'iv.p1': 'It has read my CV, this site and the project case studies, and it answers questions about my experience out loud, in real time. You can interrupt it at any time.',
-  'iv.p2': 'The voice loop (turn-taking, barge-in, silence detection, interrupt handling) is built directly in the page, not on a hosted voice platform. It listens through the browser\'s Web Speech API, or through ElevenLabs\' realtime transcription where the browser cannot reach its own speech service, and it answers in an ElevenLabs voice, with the words on screen as they are said. There is a typed fallback for browsers or people who cannot or prefer not to use voice.',
+  'iv.p2': 'The voice loop (turn-taking, barge-in, silence detection, interrupt handling) is built directly in the page, not on a hosted voice platform. ElevenLabs does the hearing and the speaking: its realtime transcription listens, and its voice answers, with the words on screen as they are said. There is a typed fallback for people who cannot or prefer not to use voice.',
   'iv.english': 'The agent answers in English.',
   'iv.card.h': 'It is in the corner of every page',
   'iv.card.p': 'Ask out loud and it answers in a natural voice, with its words on screen as it says them. Or type, if you would rather.',

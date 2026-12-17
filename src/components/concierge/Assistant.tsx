@@ -202,7 +202,7 @@ export default function Assistant() {
         aria-label={open ? s('as.close') : s('as.open')}
         onClick={() => (open ? close() : show())}
       >
-        <Avatar size={60} state={state} />
+        <Avatar size={72} state={state} />
         <span className="as-badge" data-live={live || undefined} aria-hidden="true">
           {open ? <CloseIcon /> : <MicIcon />}
         </span>
