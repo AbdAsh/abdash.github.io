@@ -28,6 +28,10 @@ const SAMPLE_RATE = 24000
 /** How long a sentence whose turn has come may wait for its audio. Measured:
  *  the first audio of an answer comes 0.5 to 0.85 s after connecting. */
 const STALL_MS = 4000
+/** How far a piece's first letter time may fall short of the audio before it and
+ *  still be read as counting on from it. Pieces' own times start within a few
+ *  tens of milliseconds of their start. */
+const TIMES_SLACK_MS = 250
 
 export interface SpeakTicket {
   token: string
@@ -225,6 +229,9 @@ interface Answer {
   /** When each letter received starts and ends, on the audio clock, once scheduled. */
   starts: number[]
   stops: number[]
+  /** Seconds of audio received so far, and where in it the letter times count from. */
+  streamed: number
+  origin: number
 }
 
 const isLetter = (c: string) => !/\s/.test(c)
@@ -269,6 +276,8 @@ export function createNaturalSynthesis(opts: NaturalOptions = {}): SynthesisBack
       sounds: [],
       starts: [],
       stops: [],
+      streamed: 0,
+      origin: 0,
     }
     if (disabled) {
       a.failed = true
@@ -361,9 +370,18 @@ export function createNaturalSynthesis(opts: NaturalOptions = {}): SynthesisBack
     const starts = alignment?.charStartTimesMs ?? []
     const lengths = alignment?.charDurationsMs ?? []
     const chunk: Chunk = { samples: decodePcm(message.audio as string), letters: [], first: a.received }
+    // Letter times count from the start of this piece (as documented) or run on from earlier
+    // pieces (as recorded, 2026-12-18), perhaps starting again at a sentence. A piece whose
+    // first time is about the audio since the times last started counts on from there.
+    const at = a.streamed
+    const since = (at - a.origin) * 1000
+    const runsOn = since > 0 && starts.length > 0 && (starts[0] ?? 0) >= since - TIMES_SLACK_MS
+    if (!runsOn) a.origin = at
+    const shift = runsOn ? since : 0
+    a.streamed += chunk.samples.length / SAMPLE_RATE
     // One entry per character as the service counts them: whole code points.
     for (let i = 0; i < chars.length; i++) {
-      if (isLetter(chars[i])) chunk.letters.push([starts[i] ?? 0, lengths[i] ?? 0])
+      if (isLetter(chars[i])) chunk.letters.push([Math.max(0, (starts[i] ?? 0) - shift), lengths[i] ?? 0])
     }
     a.received += chunk.letters.length
     a.waiting.push(chunk)

@@ -63,15 +63,16 @@ function pcm(seconds: number): string {
   return Buffer.alloc(Math.round(seconds * 24000) * 2).toString('base64')
 }
 
-/** One audio message for `text`, its characters spread evenly over `seconds`. */
-function audioFor(text: string, seconds: number) {
+/** One audio message for `text`, its characters spread evenly over `seconds`. Times start at
+ *  `fromMs`: 0 for times within the message, or the audio already sent for times from the start. */
+function audioFor(text: string, seconds: number, fromMs = 0) {
   const chars = [...text]
   const step = (seconds * 1000) / chars.length
   return {
     audio: pcm(seconds),
     alignment: {
       chars,
-      charStartTimesMs: chars.map((_, i) => Math.round(i * step)),
+      charStartTimesMs: chars.map((_, i) => Math.round(fromMs + i * step)),
       charDurationsMs: chars.map(() => Math.round(step)),
     },
   }
@@ -232,6 +233,56 @@ describe('the natural voice', () => {
       [1000, 1002],
       [1002, 1004],
     ])
+  })
+
+  it('reads letter times counted from the start of the answer, as the service sends them (recorded)', async () => {
+    // Recorded 2026-12-18, Brian on the live site: every piece's letter times ran on from the
+    // pieces before it (the documentation says they are per piece). Read as per piece, the
+    // captions fell further behind at each join and the answer was "spoken" for 11 s after
+    // the audio ended.
+    const r = rig()
+    await connected(r)
+    r.voice.prepare?.(S1)
+    r.voice.prepare?.(S2)
+    const all = `${S1} ${S2} `
+    const cut = 16
+    r.socket().say(audioFor(all.slice(0, cut), 1, 0))
+    r.socket().say(audioFor(all.slice(cut, S1.length + 1), 1, 1000))
+    r.socket().say(audioFor(all.slice(S1.length + 1), 2, 2000))
+
+    const first = vi.fn()
+    r.voice.speak(S1, first)
+    await vi.advanceTimersByTimeAsync(2050)
+    expect(first).toHaveBeenCalledTimes(1)
+
+    const second = vi.fn()
+    const said: number[] = []
+    r.voice.speak(S2, second, (n) => said.push(n))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(said.at(-1)).toBeGreaterThan(5)
+    expect(said.at(-1)).toBeLessThan(S2.length)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(second).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads letter times that start again at a new sentence, too', async () => {
+    const r = rig()
+    await connected(r)
+    r.voice.prepare?.(S1)
+    r.voice.prepare?.(S2)
+    const half = Math.floor(`${S1} `.length / 2)
+    r.socket().say(audioFor(`${S1} `.slice(0, half), 1, 0))
+    r.socket().say(audioFor(`${S1} `.slice(half), 1, 1000))
+    r.socket().say(audioFor(`${S2} `, 1.5, 0))
+
+    const first = vi.fn()
+    r.voice.speak(S1, first)
+    await vi.advanceTimersByTimeAsync(2050)
+    expect(first).toHaveBeenCalledTimes(1)
+    const second = vi.fn()
+    r.voice.speak(S2, second)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(second).toHaveBeenCalledTimes(1)
   })
 
   it('plays the answer as one stream: audio that arrives late follows straight on from what came before', async () => {
