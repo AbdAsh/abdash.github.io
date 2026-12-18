@@ -332,6 +332,14 @@ export default function Concierge({
 
       loop.onState((next) => {
         setState(next)
+        // Back to listening, the answer is over: finished, or stopped by the
+        // visitor saying so or talking over it. Its request goes with it, or a
+        // stopped question would count as unanswered and be asked again if the
+        // conversation then moved to typing.
+        if (next === 'listening') {
+          requestRef.current?.abort()
+          requestRef.current = null
+        }
         // The answer is complete once the loop returns to listening.
         if (next === 'listening' && answerRef.current.trim()) {
           const done = answerRef.current.trim()
@@ -381,17 +389,6 @@ export default function Concierge({
     setPending(undefined)
     setScreen('text')
   }, [endVoice])
-
-  /**
-   * Stop the answer and go on listening. Talking over it does the same when the
-   * recogniser can make the visitor out, which over loud speakers it often
-   * cannot; this always works.
-   */
-  const stopAnswer = () => {
-    loopRef.current?.interrupt()
-    requestRef.current?.abort()
-    requestRef.current = null
-  }
 
   /** Back to the start. The pending question goes too, or the next session would ask it again. */
   const end = () => {
@@ -527,8 +524,7 @@ export default function Concierge({
               live={state === 'thinking' || state === 'speaking'}
               empty={
                 <p className="cg-intro">
-                  Go ahead, ask about his experience. You can talk over it to interrupt; if it does not hear you
-                  over its own voice, press Stop.
+                  Go ahead, ask about his experience. To interrupt, talk over it or say “stop”.
                 </p>
               }
             />
@@ -563,22 +559,11 @@ export default function Concierge({
             </a>
           </p>
         )}
-        {screen === 'voice' && (
+        {showTimer && (
           <div className="cg-actions">
-            {showTimer && (
-              <span className="cg-timer" role="timer">
-                {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')} left
-              </span>
-            )}
-            {/* Always there while talking, so the row does not shift as the agent starts and stops. */}
-            <button
-              type="button"
-              className="btn btn--line btn--sm"
-              onClick={stopAnswer}
-              disabled={state !== 'thinking' && state !== 'speaking'}
-            >
-              Stop
-            </button>
+            <span className="cg-timer" role="timer">
+              {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')} left
+            </span>
           </div>
         )}
       </footer>

@@ -218,9 +218,17 @@ const checks = {
       'the page does not start light',
     )
     await press(page, '#theme')
-    // The theme changes inside a short cross-fade, and a page does not take clicks during one.
-    await page.waitForTimeout(600)
-    await press(page, '#motion')
+    // The theme changes inside a short cross-fade (a view transition), and a page takes no clicks
+    // during one. How long it lasts depends on how busy the page is (a fixed 600 ms was not always
+    // enough), so the motion switch is pressed until it says it is off. A press the cross-fade
+    // swallowed changed nothing, so pressing again cannot switch it back.
+    for (let tries = 0; tries < 6; tries++) {
+      await press(page, '#motion')
+      const off = await page
+        .waitForFunction(() => document.querySelector('#motion').getAttribute('aria-checked') === 'false', null, { timeout: 500 })
+        .then(() => true, () => false)
+      if (off) break
+    }
     await page.waitForTimeout(200)
     await page.reload({ waitUntil: 'load' })
     const state = await page.evaluate(() => ({
@@ -532,25 +540,27 @@ const checks = {
     await context.close()
   },
 
-  async 'Stop ends the answer, and the agent goes on listening'() {
+  async 'saying "stop" ends the answer, asks nothing, and the agent goes on listening'() {
     const { context, page, sent } = await agentPage()
     await startTalking(page)
-    const stop = page.getByRole('button', { name: 'Stop', exact: true })
-    assert(await stop.isDisabled(), 'Stop is offered with nothing to stop')
+    assert((await page.getByRole('button', { name: 'Stop', exact: true }).count()) === 0, 'there is still a Stop button')
     await page.locator('.cg-input').fill('What does he do?')
     await page.locator('.cg-form button[type="submit"]').click()
     await agentState(page, 'Speaking')
 
-    await stop.click()
+    await page.evaluate(() => window.__hear('Stop.', true))
     await agentState(page, 'Listening')
+    await page.waitForTimeout(1500)
     const state = await page.evaluate(() => ({
       answers: [...document.querySelectorAll('.cg-msg-assistant')].map((m) => m.textContent),
+      visitor: document.querySelectorAll('.cg-msg-user').length,
       listening: window.__listening(),
+      status: document.querySelector('.cg-state').textContent.trim(),
     }))
     assert(state.answers.length === 1 && state.answers[0].includes(ANSWER), 'the answer that was stopped is not in the transcript')
+    assert(state.status === 'Listening', `after "stop" the agent is on "${state.status}"`)
+    assert(sent.length === 1 && state.visitor === 1, `"stop" was sent as a question (${sent.length} requests, ${state.visitor} visitor turns)`)
     assert(state.listening === 1, `stopping the answer started listening again (${state.listening} sessions)`)
-    assert(await stop.isDisabled(), 'Stop is still offered after it was used')
-    assert(sent.length === 1, `${sent.length} requests for one question`)
     await context.close()
   },
 
@@ -560,7 +570,7 @@ const checks = {
     await page.locator('.cg-input').fill('What does he do?')
     await page.locator('.cg-form button[type="submit"]').click()
     await agentState(page, 'Thinking')
-    await page.getByRole('button', { name: 'Stop', exact: true }).click()
+    await page.evaluate(() => window.__hear('Stop.', true))
     await agentState(page, 'Listening')
 
     await page.evaluate(() => window.__socket.say({ message_type: 'auth_error', error: 'The token was not accepted.' }))
