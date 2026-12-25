@@ -2,7 +2,8 @@
  * Where each figure sits on the page. Build time only: it reads the content
  * module, which the browser has no need to download.
  */
-import { jobs, labs, projects } from '../data/site'
+import { clients, jobs, labs, projects } from '../data/site'
+import { figures } from './index'
 
 /**
  * Figure ids in the order they appear on the page. "Fig. N" is a position in
@@ -12,6 +13,7 @@ import { jobs, labs, projects } from '../data/site'
 export const order: string[] = [
   'how',
   ...[...jobs].reverse().map((j) => j.id),
+  ...clients.map((c) => c.id).filter((id) => id in figures),
   ...labs.map((l) => l.id),
   ...projects.map((p) => p.id),
   'concierge',

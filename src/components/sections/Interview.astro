@@ -1,6 +1,6 @@
 ---
 /**
- * 06 Interview: the voice agent, beside a figure of how it works.
+ * 07 Interview: the voice agent, beside a figure of how it works.
  *
  * The agent itself lives in the corner of every page (concierge/Assistant.tsx,
  * mounted in SitePage). Here a card with its face opens it: to start talking,
@@ -17,9 +17,10 @@ import Icon from '../Icon.astro'
 import Kicker from '../Kicker.astro'
 import Steps from '../Steps.astro'
 import T from '../T.astro'
+import { band, chapterNo } from '../../lib/chapters'
 ---
 
-<section class="sec sec--band" id="interview" data-n="06" aria-labelledby="h-iv">
+<section class:list={['sec', band('interview', Astro.url)]} id="interview" data-n={chapterNo('interview', Astro.url)} aria-labelledby="h-iv">
   <div class="wrap">
     <div class="head" data-r>
       <div>

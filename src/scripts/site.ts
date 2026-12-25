@@ -287,7 +287,7 @@ motionSwitch?.addEventListener('click', () => {
   syncControls()
 })
 
-/* ── chapter menu (under 1100px) ────────────────────────────────────────── */
+/* ── chapter menu (under 1160px) ────────────────────────────────────────── */
 
 const bar = $('#bar')
 const menuButton = $('#chap')

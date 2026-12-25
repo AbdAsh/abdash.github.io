@@ -47,6 +47,7 @@ export const CHAPTER_ICON: Record<string, string> = {
   top: 'user-round',
   how: 'workflow',
   experience: 'briefcase',
+  clients: 'handshake',
   labs: 'flask-conical',
   projects: 'blocks',
   interview: 'audio-lines',

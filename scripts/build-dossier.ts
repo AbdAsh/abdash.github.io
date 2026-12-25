@@ -26,7 +26,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 // The `.ts` extension is required: Node's type stripping does not resolve without it.
-import { identity, about, highlights, stats, jobs, projects, skills } from '../src/data/site.ts'
+import { identity, about, highlights, stats, jobs, clients, projects, skills } from '../src/data/site.ts'
 import type { Job } from '../src/data/site.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -218,6 +218,27 @@ function build(): string {
     w(`*${job.location} · ${job.period}${job.promoted ? ' · promoted into this role' : ''}*`)
     w()
     for (const h of job.highlights) w(`- ${h}`)
+    w()
+  }
+
+  /* client work */
+  w('## Client work')
+  w()
+  w(
+    'He designed and built each of these for a client. Say no more about the clients than is ' +
+      'written here, and do not claim users, customers or revenue for any of them.',
+  )
+  w()
+  for (const c of clients) {
+    if (!c.site) throw new ExtractionError(`the website of ${c.id}`, SOURCES.site)
+    w(`### ${c.title}`)
+    w()
+    w(c.description)
+    w()
+    w(
+      `*Website: ${c.site.name}${c.site.inDevelopment ? ', still in development' : ''} · ` +
+        `Category: ${c.category} · Tech: ${c.tech.join(', ')}*`,
+    )
     w()
   }
 

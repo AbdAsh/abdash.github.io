@@ -19,7 +19,7 @@ import { launch, serve } from './lib/serve.mjs'
 
 const { origin, close } = await serve()
 
-/** The live websites on the work pages, in page order. Those with an address per language open in the one being read. */
+/** The clients' websites, in page order. Those with an address per language open in the one being read. */
 const WEBSITES = {
   en: ['https://marka.qa/en/', 'https://macb.global/', 'https://desilla.com.tr/', 'https://ruya.group/', 'https://coursefox.net/'],
   ar: ['https://marka.qa/', 'https://macb.global/ar', 'https://desilla.com.tr/', 'https://ruya.group/', 'https://coursefox.net/'],
@@ -101,7 +101,7 @@ const checks = {
     assert(sitemap.includes('/ar/</loc>'), 'the sitemap does not list the Arabic page')
   },
 
-  async 'the work pages hold no contact details, and link only to themselves, the labs and the live websites'() {
+  async 'the work pages hold no contact details, and link only to themselves, the labs and the clients’ websites'() {
     const DETAILS = [/[\w.+-]+@[\w-]+\.[a-z]{2,}/i, /mailto:/i, /linkedin/i, /github\.com/i]
     for (const path of ['/work/', '/ar/work/']) {
       const response = await fetch(origin + path)
@@ -162,49 +162,80 @@ const checks = {
     assert(!sitemap.includes('/work/'), 'the sitemap lists the work page')
   },
 
-  async 'the work pages show five live websites, pictured and linked in the language being read'() {
+  async 'every page shows the client work before the labs, pictured and linked in the language being read'() {
     const shown = (page) =>
       page.evaluate(async () => {
-        const cards = [...document.querySelectorAll('#projects .feat')].filter((c) => c.querySelector('.shot'))
-        for (const card of cards) {
-          card.scrollIntoView()
-          const img = card.querySelector('.shot img')
+        const cards = [...document.querySelectorAll('#clients .feat')]
+        for (const img of document.querySelectorAll('#clients .shot img')) {
+          img.scrollIntoView()
           for (let i = 0; i < 40 && !(img.complete && img.naturalWidth); i++) await new Promise((r) => setTimeout(r, 100))
         }
+        const numbers = (id) => [...document.querySelectorAll(`#${id} .cat bdi`)].map((n) => n.textContent)
+        const chapters = [...document.querySelectorAll('main > section[id]')]
         return {
-          order: cards.map((c) => [...c.parentElement.children].indexOf(c) + 1),
-          unfinished: cards.filter((c) => c.querySelector('.cat [data-i18n="site.dev"]')).map((c) => c.id),
+          chapters: chapters.map((s) => s.id),
+          chapterNumbers: chapters.map((s) => Number(s.dataset.n)),
           links: cards.map((c) => [...new Set([...c.querySelectorAll('a')].map((a) => a.getAttribute('href')))]),
-          pictures: cards.map((c) => c.querySelector('.shot img')).map((i) => i.naturalWidth > 0 && i.getAttribute('src')),
-          numbers: [...document.querySelectorAll('#projects .cat bdi')].map((n) => n.textContent),
+          pictures: cards.map((c) => c.querySelector('.shot img')).map((i) => i?.naturalWidth > 0 && i.getAttribute('src')),
+          unfinished: cards.filter((c) => c.querySelector('.cat [data-i18n="site.dev"]')).map((c) => c.id),
+          clients: numbers('clients'),
+          projects: numbers('projects'),
+          picturesElsewhere: document.querySelectorAll('.shot').length - document.querySelectorAll('#clients .shot').length,
         }
       })
+    const five = ['01 / 05', '02 / 05', '03 / 05', '04 / 05', '05 / 05']
     const expect = (state, lang, where) => {
+      const work = where.includes('/work/')
+      const chapters = ['top', 'how', 'experience', 'clients', 'labs', 'projects', !work && 'interview', 'skills', !work && 'contact'].filter(Boolean)
+      assert(String(state.chapters) === String(chapters), `${where} has the chapters ${state.chapters}`)
+      assert(state.chapterNumbers.every((n, i) => n === i + 1), `${where} numbers its chapters ${state.chapterNumbers}`)
       assert(String(state.links) === String(WEBSITES[lang]), `${where} links to ${state.links}`)
-      assert(String(state.order) === '1,2,3,4,6', `${where}: the websites are in places ${state.order}`)
-      // CourseFox is a project with a website of its own, and that one is only in English.
+      // CourseFox is only in English.
       const pictures = ['marka', 'elitelodge', 'desilla', 'ruya'].map((id) => `/work/${id}-${lang}.webp`).concat('/work/coursefox-en.webp')
       assert(String(state.pictures) === String(pictures), `${where} shows ${state.pictures}`)
       assert(String(state.unfinished) === 'p-ruya,p-coursefox', `${where} marks as in development: ${state.unfinished}`)
-      const numbers = Array.from({ length: 10 }, (_, i) => `${String(i + 1).padStart(2, '0')} / 10`)
-      assert(String(state.numbers) === String(numbers), `${where} numbers its projects ${state.numbers}`)
+      assert(String(state.clients) === String(five), `${where} numbers its client projects ${state.clients}`)
+      assert(String(state.projects) === String(five), `${where} numbers its own projects ${state.projects}`)
+      assert(state.picturesElsewhere === 0, `${where} shows ${state.picturesElsewhere} website pictures outside the client work`)
     }
-    for (const [path, lang, other] of [['/work/', 'en', 'ar'], ['/ar/work/', 'ar', 'en']]) {
-      const { context, page, problems } = await open(path)
-      expect(await shown(page), lang, path)
-      await press(page, `.lang a[data-lang="${other}"]`)
-      await page.waitForTimeout(500)
-      expect(await shown(page), other, `${path} after a switch`)
-      assert(problems.length === 0, `${path}: ${problems.join('; ')}`)
-      await context.close()
-    }
-    // The main page keeps its own six projects.
-    for (const path of ['/', '/ar/']) {
-      const { context, page } = await open(path)
-      const main = await page.evaluate(() => [document.querySelectorAll('.shot').length, document.querySelectorAll('#projects .cat').length])
-      assert(String(main) === '0,6', `${path} has ${main[0]} website pictures and ${main[1]} projects`)
-      await context.close()
-    }
+    await Promise.all(
+      [['/', 'en', 'ar'], ['/ar/', 'ar', 'en'], ['/work/', 'en', 'ar'], ['/ar/work/', 'ar', 'en']].map(async ([path, lang, other]) => {
+        const { context, page, problems } = await open(path)
+        expect(await shown(page), lang, path)
+        await press(page, `.lang a[data-lang="${other}"]`)
+        await page.waitForTimeout(500)
+        expect(await shown(page), other, `${path} after a switch`)
+        assert(problems.length === 0, `${path}: ${problems.join('; ')}`)
+        await context.close()
+      }),
+    )
+  },
+
+  async 'the chapter links fit in the header at every width that shows them'() {
+    await Promise.all(
+      ['/', '/ar/'].map(async (path) => {
+        const { context, page } = await open(path)
+        for (let width = 1080; width <= 1400; width += 20) {
+          await page.setViewportSize({ width, height: 900 })
+          const room = await page.evaluate(() => {
+            const links = [...document.querySelectorAll('.nav a')].filter((a) => a.offsetWidth)
+            if (links.length === 0) return null // the menu button is there instead
+            if (links.some((a) => [...a.children].some((part) => part.getClientRects().length > 1))) return -1
+            const boxes = links.map((a) => a.getBoundingClientRect())
+            const [before, after] = ['.brand', '.ctl'].map((s) => document.querySelector(s).getBoundingClientRect()).sort((a, b) => a.left - b.left)
+            const between = Math.min(Math.min(...boxes.map((b) => b.left)) - before.right, after.left - Math.max(...boxes.map((b) => b.right)))
+            // When they don't fit, the gaps stay and the ends stick out into the page's margins.
+            const bar = document.querySelector('.bar__in')
+            const [edge, style] = [bar.getBoundingClientRect(), getComputedStyle(bar)]
+            const out = Math.max(edge.left + parseFloat(style.paddingLeft) - before.left, after.right - edge.right + parseFloat(style.paddingRight))
+            return Math.floor(out > 1 ? -out : between)
+          })
+          assert(room !== null || width < 1200, `${path} at ${width}px hides the chapter links behind the menu button`)
+          assert(room === null || room >= 4, `${path} at ${width}px has ${room}px to spare beside the chapter links`)
+        }
+        await context.close()
+      }),
+    )
   },
 
   async 'all 19 figures are drawn, numbered as the server numbered them'() {
@@ -518,7 +549,7 @@ const checks = {
         8,
       'the page did not move to Labs',
     )
-    assert((await page.locator('#here-n').innerText()) === '04/08', 'the bar does not show chapter 04')
+    assert((await page.locator('#here-n').innerText()) === '05/09', 'the bar does not show chapter 05')
     await context.close()
   },
 

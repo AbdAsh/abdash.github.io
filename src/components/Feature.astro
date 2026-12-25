@@ -1,0 +1,36 @@
+---
+/** A project drawn wide: what it is, and beside it a picture of its website, its figure, or both. */
+import Figure from './Figure.astro'
+import Icon from './Icon.astro'
+import Shot from './Shot.astro'
+import Steps from './Steps.astro'
+import T from './T.astro'
+import type { Project } from '../data/site'
+import { figures } from '../figures'
+import { plain, type Lang } from '../i18n'
+import { CATEGORY_ICON } from '../lib/icons'
+
+interface Props {
+  project: Project
+  /** Its place in its list, such as "01 / 05". */
+  no: string
+}
+
+const { project: p, no } = Astro.props
+const lang = (Astro.currentLocale ?? 'en') as Lang
+---
+
+<article class="feat" id={`p-${p.id}`} data-r>
+  <div class="feat__tell">
+    <p class="cat"><Icon name={CATEGORY_ICON[p.category]} class="ic--sm" /><bdi dir="ltr">{no}</bdi> · <T k={`cat.${p.category}`} />{p.site?.inDevelopment && <> · <T k="site.dev" /></>}</p>
+    <T as="h3" k={`project.${p.id}.title`} />
+    <T as="p" class="feat__d" k={`project.${p.id}.description`} />
+    {p.site && <a class="lab__open" href={plain(lang, `site.${p.id}.url`)} data-i18n-a={`href:site.${p.id}.url`} target="_blank" rel="noopener"><span><T k="open" /> <bdi dir="ltr">{p.site.name}</bdi></span><Icon name="arrow-up-right" class="ic-dir" /><T class="sr" k="newtab" /></a>}
+    {figures[p.id] && <Steps id={p.id} />}
+    <ul class="tags lat">{p.tech.map((tag) => <li>{tag}</li>)}</ul>
+  </div>
+  <div class="feat__show">
+    {p.site && <Shot id={p.id} />}
+    {figures[p.id] && <Figure id={p.id} />}
+  </div>
+</article>

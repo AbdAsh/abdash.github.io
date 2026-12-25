@@ -1,0 +1,24 @@
+---
+/** 04 Client work: each project beside a picture of its live website. */
+import Feature from '../Feature.astro'
+import Kicker from '../Kicker.astro'
+import T from '../T.astro'
+import { clients } from '../../data/site'
+import { band, chapterNo } from '../../lib/chapters'
+
+const pad = (n: number) => String(n).padStart(2, '0')
+---
+
+<section class:list={['sec', band('clients', Astro.url)]} id="clients" data-n={chapterNo('clients', Astro.url)} aria-labelledby="h-clients">
+  <div class="wrap">
+    <div class="head" data-r>
+      <div>
+        <Kicker chapter="clients" k="k.clients" />
+        <T as="h2" id="h-clients" k="clients.h" />
+      </div>
+    </div>
+    <div class="feats">
+      {clients.map((c, i) => <Feature project={c} no={`${pad(i + 1)} / ${pad(clients.length)}`} />)}
+    </div>
+  </div>
+</section>
