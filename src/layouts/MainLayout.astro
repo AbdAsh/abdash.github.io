@@ -3,11 +3,13 @@
  * The document around the page, for one language.
  *
  * Each language is a real address (/ and /ar/) with its own lang, dir, title,
- * description and canonical URL, and each names the other as an alternate.
+ * description and canonical URL, and each names the other as an alternate. The
+ * work page (lib/work.ts) is not indexed and carries no profile links.
  */
 import '../styles/index.css'
 import { identity, jobs } from '../data/site'
-import { LANGS, PATHS, dir, plain, type Lang } from '../i18n'
+import { isWork, pathsOf } from '../lib/work'
+import { LANGS, dir, plain, type Lang } from '../i18n'
 // The two fonts each language paints its first screen with: the heading face and
 // the text face. Fetched early, they are there for the first paint, so the page
 // does not re-flow when a late font replaces the fallback.
@@ -22,7 +24,9 @@ interface Props {
 
 const { lang } = Astro.props
 const site = Astro.site ?? new URL('https://abdash.net')
-const url = (l: Lang) => new URL(PATHS[l], site).href
+const work = isWork(Astro.url)
+const paths = pathsOf(Astro.url)
+const url = (l: Lang) => new URL(paths[l], site).href
 
 const firstFonts = lang === 'ar' ? [arabicHeading, arabicText] : [serifHeading, sansText]
 
@@ -82,6 +86,7 @@ const person = {
     <title>{title}</title>
     <meta name="description" content={description} />
     <meta name="author" content={identity.name} />
+    {work && <meta name="robots" content="noindex" />}
     <meta
       name="keywords"
       content="abdash, Abdulrahman Mahmutoglu, AI fullstack engineer, agentic AI, RAG, LLM, senior software engineer, Vue, React, Svelte, Astro, portfolio"
@@ -107,7 +112,7 @@ const person = {
     {firstFonts.map((href) => <link rel="preload" as="font" type="font/woff2" href={href} crossorigin />)}
     <link rel="icon" type="image/png" href="/favicon.png" />
 
-    <script type="application/ld+json" set:html={JSON.stringify(person)} />
+    {!work && <script type="application/ld+json" set:html={JSON.stringify(person)} />}
   </head>
   <body>
     <slot />

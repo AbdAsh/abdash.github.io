@@ -1,6 +1,7 @@
+import { existsSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
 import { tables, t, plain, dir, other } from './index'
-import { jobs, labs, projects } from '../data/site'
+import { jobs, labs, projects, websites } from '../data/site'
 
 describe('string tables', () => {
   it('has the same keys in both languages', () => {
@@ -34,10 +35,12 @@ describe('string tables', () => {
   })
 
   it('actually translates: no Arabic string is a copy of the English one', () => {
-    // A few are legitimately the same: none today. If a key is added whose
-    // Arabic is meant to equal the English, list it here on purpose.
+    // A few are legitimately the same: the websites that have one address for
+    // every language, and the picture of the one that is only in English. If a
+    // key is added whose Arabic is meant to equal the English, list it here on
+    // purpose.
     const same = Object.keys(tables.en).filter((k) => tables.en[k] === tables.ar[k])
-    expect(same).toEqual([])
+    expect(same.sort()).toEqual(['site.coursefox.img', 'site.coursefox.url', 'site.desilla.url', 'site.ruya.url'])
   })
 
   it('throws on a key that does not exist', () => {
@@ -67,12 +70,21 @@ describe('string tables', () => {
     expect(tables.en['exp.h']).toContain(`${words[jobs.length]} roles`)
     expect(tables.en['labs.h']).toContain(`${words[labs.length]} live labs`)
     expect(tables.en['proj.h']).toContain(`${words[projects.length]} projects`)
+    expect(tables.en['proj.work']).toContain(`${words[projects.length + websites.length]} projects`)
+  })
+
+  it('has a picture of every website, in each language', () => {
+    const sites = [...websites, ...projects].filter((p) => p.site)
+    expect(sites).toHaveLength(5)
+    for (const { id } of sites) {
+      for (const lang of ['en', 'ar'] as const) expect(existsSync('public' + t(lang, `site.${id}.img`)), `${id} ${lang}`).toBe(true)
+    }
   })
 
   it('has a role, a line or a title for every entry in the content module', () => {
     for (const j of jobs) expect(tables.ar[`job.${j.id}.role`], j.id).toBeTruthy()
     for (const l of labs) expect(tables.ar[`lab.${l.id}.line`], l.id).toBeTruthy()
-    for (const p of projects) {
+    for (const p of [...websites, ...projects]) {
       expect(tables.ar[`project.${p.id}.title`], p.id).toBeTruthy()
       expect(tables.ar[`project.${p.id}.description`], p.id).toBeTruthy()
     }

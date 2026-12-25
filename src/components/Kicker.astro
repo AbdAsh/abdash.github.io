@@ -15,5 +15,5 @@ const { chapter, k } = Astro.props
 ---
 
 <p class="kicker">
-  <span class="kic" aria-hidden="true"><Icon name={CHAPTER_ICON[chapter]} /></span><bdi dir="ltr">{chapterNo(chapter)}</bdi><T k={k} />
+  <span class="kic" aria-hidden="true"><Icon name={CHAPTER_ICON[chapter]} /></span><bdi dir="ltr">{chapterNo(chapter, Astro.url)}</bdi><T k={k} />
 </p>

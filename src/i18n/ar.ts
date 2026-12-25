@@ -54,6 +54,7 @@ export const ar: Record<string, string> = {
   'num.languages': 'لغات أتحدّثها',
   'num.labs': 'مختبرات حيّة',
   'next.t': 'في هذه الصفحة 19 شكلًا تشرح كيف يُنجَز العمل.',
+  'next.work': 'في هذه الصفحة 18 شكلًا تشرح كيف يُنجَز العمل.',
   'next.a': 'ابدأ بالشكل 1: كيف أعمل',
 
   // 02 How I work
@@ -117,6 +118,29 @@ export const ar: Record<string, string> = {
   'project.evoting.description': 'عقد ذكي بلغة [[Solidity]] للانتخابات الإلكترونية، اختُبر على [[Ganache (Ethereum)]] و[[Moonbeam (Polkadot)]] مع واجهة أمامية مبنية على [[Vue.js]] و[[DrizzleJS]].',
   'project.restaurant.title': 'تطبيق إدارة المطاعم',
   'project.restaurant.description': 'تطبيق ويب تفاعلي لإدارة المطاعم يستخدم [[React.js]] وقاعدة بيانات [[Firebase NoSQL]] و[[Stripe API]] للدفع.',
+
+  // the websites, on the work page
+  'proj.work': 'عشرة مشاريع، في العمل وفي وقتي الخاص.',
+  'cat.Website': 'موقع إلكتروني',
+  'site.dev': 'قيد التطوير',
+  'project.marka.title': 'ماركة',
+  'project.marka.description': 'موقع لمكتب ملكية فكرية وخدمات أعمال في لوسيل بقطر، بالعربية والإنجليزية. يغطّي العلامات التجارية وبراءات الاختراع وحقوق المؤلف وتأسيس الشركات.',
+  'site.marka.url': 'https://marka.qa/',
+  'site.marka.img': '/work/marka-ar.webp',
+  'project.elitelodge.title': 'محفل النخبة',
+  'project.elitelodge.description': 'موقع لمنصّة أعمال دولية في الدوحة بقطر، بالعربية والإنجليزية. يمكن للزائر تنزيل الملف التعريفي للشركة بأيٍّ من اللغتين.',
+  'site.elitelodge.url': 'https://macb.global/ar',
+  'site.elitelodge.img': '/work/elitelodge-ar.webp',
+  'project.desilla.title': 'ديسيلا',
+  'project.desilla.description': 'موقع لمصنع تورتيلا في قونيا بتركيا، بالعربية والإنجليزية والتركية. يعرّف المشترين بالجملة بالمصنع وبمنتجات روليڤا.',
+  'site.desilla.url': 'https://desilla.com.tr/',
+  'site.desilla.img': '/work/desilla-ar.webp',
+  'project.ruya.title': 'رؤيا العقارية',
+  'project.ruya.description': 'موقع لشركة عقارات في تركيا، بالعربية والإنجليزية والتركية. يمكن للزائر تصفية العقارات حسب المدينة والنوع وعدد غرف النوم.',
+  'site.ruya.url': 'https://ruya.group/',
+  'site.ruya.img': '/work/ruya-ar.webp',
+  'site.coursefox.url': 'https://coursefox.net/',
+  'site.coursefox.img': '/work/coursefox-en.webp',
 
   // 06 Interview
   'k.iv': 'حاوِر مساعدي الذكي',

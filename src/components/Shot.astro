@@ -1,0 +1,22 @@
+---
+/**
+ * A picture of a website's home page, framed like a figure. The picture and the
+ * address follow the language being read, like every other string. It is a second
+ * way through the link beside it, so assistive technology skips it.
+ */
+import { plain, type Lang } from '../i18n'
+
+interface Props {
+  /** The project the website belongs to. */
+  id: string
+}
+
+const { id } = Astro.props
+const lang = (Astro.currentLocale ?? 'en') as Lang
+const url = `site.${id}.url`
+const img = `site.${id}.img`
+---
+
+<a class="shot" href={plain(lang, url)} data-i18n-a={`href:${url}`} target="_blank" rel="noopener" tabindex="-1" aria-hidden="true">
+  <img src={plain(lang, img)} data-i18n-a={`src:${img}`} width="1280" height="800" alt="" loading="lazy" decoding="async" />
+</a>

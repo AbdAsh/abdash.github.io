@@ -1,3 +1,5 @@
+import { isWork } from './work'
+
 /**
  * The eight chapters of the page, in order. The header, the footer and the
  * "where you are" indicator all read this list; a chapter's number is its
@@ -16,5 +18,10 @@ export const CHAPTERS = [
 
 export type ChapterId = (typeof CHAPTERS)[number]['id']
 
+/** The chapters of the page at this address: the work page leaves out two. */
+export const chaptersOf = (url: URL) =>
+  isWork(url) ? CHAPTERS.filter((c) => c.id !== 'interview' && c.id !== 'contact') : CHAPTERS
+
 /** "03" for the third chapter. */
-export const chapterNo = (id: ChapterId) => String(CHAPTERS.findIndex((c) => c.id === id) + 1).padStart(2, '0')
+export const chapterNo = (id: ChapterId, url: URL) =>
+  String(chaptersOf(url).findIndex((c) => c.id === id) + 1).padStart(2, '0')

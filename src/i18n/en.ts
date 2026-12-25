@@ -9,7 +9,7 @@
  * Values are HTML. A key added here needs the same key in ar.ts; i18n.test.ts
  * fails otherwise.
  */
-import { identity, about, stats, jobs, projects, labs } from '../data/site'
+import { identity, about, stats, jobs, projects, websites, labs } from '../data/site'
 
 /** Facts are plain text in site.ts; the tables hold HTML. */
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -46,6 +46,7 @@ const copy: Record<string, string> = {
   'hero.cta2': 'Interview my AI',
   'echo.cap': 'Switch language and the whole page mirrors, diagrams included.',
   'next.t': '19 figures on this page explain how the work is done.',
+  'next.work': '18 figures on this page explain how the work is done.',
   'next.a': 'Start with Fig. 1, how I work',
 
   // 02 How I work
@@ -80,6 +81,10 @@ const copy: Record<string, string> = {
   'cat.AI': 'AI',
   'cat.Frontend': 'Frontend',
   'cat.Fullstack': 'Fullstack',
+  // on the work page
+  'proj.work': 'Ten projects, at work and on my own.',
+  'cat.Website': 'Website',
+  'site.dev': 'In development',
 
   // 06 Interview
   'k.iv': 'Interview my AI',
@@ -136,9 +141,13 @@ for (const j of jobs) {
   facts[`place.${j.place}`] = j.location
 }
 for (const l of labs) facts[`lab.${l.id}.line`] = l.line
-for (const p of projects) {
+for (const p of [...websites, ...projects]) {
   facts[`project.${p.id}.title`] = p.title
   facts[`project.${p.id}.description`] = p.description
+  if (p.site) {
+    facts[`site.${p.id}.url`] = p.site.url
+    facts[`site.${p.id}.img`] = `/work/${p.id}-en.webp`
+  }
 }
 
 export const en: Record<string, string> = {

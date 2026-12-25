@@ -9,10 +9,12 @@ import Logo from '../Logo.astro'
 import T from '../T.astro'
 import { featuredLab, jobs, labs, stats } from '../../data/site'
 import { STAT_ICON } from '../../lib/icons'
-import { PATHS, dir, other, t, type Lang } from '../../i18n'
+import { isWork, pathsOf } from '../../lib/work'
+import { dir, other, t, type Lang } from '../../i18n'
 
 const lang = (Astro.currentLocale ?? 'en') as Lang
 const o = other(lang)
+const work = isWork(Astro.url)
 const current = jobs.find((j) => /present/i.test(j.period))!
 const lab = labs.find((l) => l.id === featuredLab)!
 ---
@@ -30,7 +32,7 @@ const lab = labs.find((l) => l.id === featuredLab)!
         </ul>
         <p class="hero__cta">
           <a class="btn" href={lab.url} target="_blank" rel="noopener"><T k="hero.cta1" /><Icon name="arrow-up-right" class="ic-dir" /><T class="sr" k="newtab" /></a>
-          <a class="btn btn--line" href="#interview"><T k="hero.cta2" /><Icon name="arrow-down" /></a>
+          {!work && <a class="btn btn--line" href="#interview"><T k="hero.cta2" /><Icon name="arrow-down" /></a>}
         </p>
       </div>
       <div class="hero__axis">
@@ -41,7 +43,7 @@ const lab = labs.find((l) => l.id === featuredLab)!
         <p class="eyebrow" data-echo="echo.label" set:html={t(o, 'echo.label')} />
         <p class="echo__name" data-echo="hero.name" set:html={t(o, 'hero.name')} />
         <p class="echo__role" data-echo="hero.role" set:html={t(o, 'hero.role')} />
-        <a class="btn btn--line" href={PATHS[o]} hreflang={o} data-switch><Icon name="flip-horizontal-2" /><span data-echo="echo.cta" set:html={t(o, 'echo.cta')} /></a>
+        <a class="btn btn--line" href={pathsOf(Astro.url)[o]} hreflang={o} data-switch><Icon name="flip-horizontal-2" /><span data-echo="echo.cta" set:html={t(o, 'echo.cta')} /></a>
         <T as="p" class="echo__cap" id="echo-cap" lang={lang} dir={dir(lang)} k="echo.cap" />
       </div>
     </div>
@@ -55,7 +57,7 @@ const lab = labs.find((l) => l.id === featuredLab)!
       }
     </dl>
     <div class="hero__next">
-      <p><i class="thread" aria-hidden="true"></i><T k="next.t" /></p>
+      <p><i class="thread" aria-hidden="true"></i><T k={work ? 'next.work' : 'next.t'} /></p>
       <i class="hero__next-ax" aria-hidden="true"></i>
       <p class="hero__next-a"><a href="#how"><T k="next.a" /><Icon name="arrow-down" /></a></p>
     </div>

@@ -4,20 +4,26 @@
  *   npm run build && npm run check:site
  *
  * These are the promises the page makes that no unit test can see: it loads
- * clean in both languages, the language switch mirrors it in place and keeps
- * the reader's position, the theme and motion choices survive a reload, old
- * ?tab= links land on their chapter, the page reads with scripts off, and the
- * voice agent answers a question in writing whatever the microphone does, asks
- * a spoken question once, and does not answer its own voice (against a stubbed
- * network and a stand-in microphone: the real function only answers requests
- * from https://abdash.net, and a headless browser has no microphone to grant
- * or refuse).
+ * clean in both languages, the work pages hold no contact details, the language
+ * switch mirrors it in place and keeps the reader's position, the theme and
+ * motion choices survive a reload, old ?tab= links land on their chapter, the
+ * page reads with scripts off, and the voice agent answers a question in
+ * writing whatever the microphone does, asks a spoken question once, and does
+ * not answer its own voice (against a stubbed network and a stand-in
+ * microphone: the real function only answers requests from https://abdash.net,
+ * and a headless browser has no microphone to grant or refuse).
  *
  * It needs a Chrome on the machine (see scripts/lib/serve.mjs).
  */
 import { launch, serve } from './lib/serve.mjs'
 
 const { origin, close } = await serve()
+
+/** The live websites on the work pages, in page order. Those with an address per language open in the one being read. */
+const WEBSITES = {
+  en: ['https://marka.qa/en/', 'https://macb.global/', 'https://desilla.com.tr/', 'https://ruya.group/', 'https://coursefox.net/'],
+  ar: ['https://marka.qa/', 'https://macb.global/ar', 'https://desilla.com.tr/', 'https://ruya.group/', 'https://coursefox.net/'],
+}
 const browser = await launch()
 
 const DESKTOP = { viewport: { width: 1280, height: 900 } }
@@ -56,6 +62,8 @@ const checks = {
     for (const [path, lang, dir] of [
       ['/', 'en', 'ltr'],
       ['/ar/', 'ar', 'rtl'],
+      ['/work/', 'en', 'ltr'],
+      ['/ar/work/', 'ar', 'rtl'],
     ]) {
       for (const device of [DESKTOP, PHONE]) {
         const { context, page, problems } = await open(path, device)
@@ -91,6 +99,112 @@ const checks = {
     assert(/<h1[^>]*>[^<]*[\u0600-\u06FF]/.test(ar), 'the Arabic page does not have its name in Arabic in the HTML')
     const sitemap = await (await fetch(origin + '/sitemap.xml')).text()
     assert(sitemap.includes('/ar/</loc>'), 'the sitemap does not list the Arabic page')
+  },
+
+  async 'the work pages hold no contact details, and link only to themselves, the labs and the live websites'() {
+    const DETAILS = [/[\w.+-]+@[\w-]+\.[a-z]{2,}/i, /mailto:/i, /linkedin/i, /github\.com/i]
+    for (const path of ['/work/', '/ar/work/']) {
+      const response = await fetch(origin + path)
+      assert(response.ok, `${path} answers ${response.status}`)
+      const { context, page, problems } = await open(path)
+      // The page itself, and every script, style and data file it loaded.
+      const loaded = await page.evaluate(() => performance.getEntriesByType('resource').map((r) => r.name))
+      const files = loaded.filter((url) => url.startsWith(origin) && !/\.(woff2?|png|webp|svg|ico)$/.test(url))
+      for (const url of [origin + path, ...files]) {
+        const text = await (await fetch(url)).text()
+        for (const detail of DETAILS) assert(!detail.test(text), `${url} contains ${text.match(detail)?.[0]}`)
+      }
+      const state = await page.evaluate(() => ({
+        links: [...document.querySelectorAll('a[href]')].map((a) => a.getAttribute('href')),
+        dead: [...document.querySelectorAll('a[href^="#"]')]
+          .map((a) => a.getAttribute('href'))
+          .filter((href) => !document.getElementById(href.slice(1))),
+        agent: document.querySelectorAll('.as, astro-island, [data-assistant]').length,
+        indexed: !document.querySelector('meta[name="robots"][content~="noindex"]'),
+        // Chapters are numbered without a gap, and the page says how many figures it has.
+        numbers: [...document.querySelectorAll('main > section[id]')].map((s) => s.dataset.n),
+        kickers: [...document.querySelectorAll('.kicker > bdi')].map((n) => n.textContent),
+        figures: new Set([...document.querySelectorAll('[data-fig]')].map((f) => f.dataset.fig)).size,
+        said: Number(document.querySelector('[data-i18n^="next."]').textContent.match(/\d+/)[0]),
+      }))
+      const away = state.links.filter(
+        (href) =>
+          !href.startsWith('#') &&
+          !href.startsWith('https://labs.abdash.net/') &&
+          !/^(\/ar)?\/work\/$/.test(href) &&
+          !Object.values(WEBSITES).flat().includes(href),
+      )
+      assert(away.length === 0, `${path} links to ${away.join(', ')}`)
+      assert(state.dead.length === 0, `${path} has links to chapters it does not have: ${state.dead.join(', ')}`)
+      assert(state.agent === 0, `${path} has the voice agent, which gives out the email address`)
+      assert(!state.indexed, `${path} can be indexed`)
+      const expected = state.numbers.map((_, i) => String(i + 1).padStart(2, '0'))
+      assert(String(state.numbers) === String(expected), `${path} numbers its chapters ${state.numbers}`)
+      assert(String(state.kickers) === String(expected.slice(1)), `${path} prints the chapter numbers ${state.kickers}`)
+      assert(state.said === state.figures, `${path} says it has ${state.said} figures and has ${state.figures}`)
+
+      // Switching language must not lead to the full page.
+      const there = path === '/work/' ? ['ar', '/ar/work/'] : ['en', '/work/']
+      await press(page, `.lang a[data-lang="${there[0]}"]`)
+      await page.waitForTimeout(500)
+      const after = await page.evaluate(() => ({
+        path: location.pathname,
+        switches: [...document.querySelectorAll('a[data-switch]')].map((a) => a.getAttribute('href')),
+        dead: [...document.querySelectorAll('a[href^="#"]')].filter((a) => !document.getElementById(a.hash.slice(1))).length,
+      }))
+      assert(after.dead === 0, `${path}: after a switch, ${after.dead} links lead to chapters it does not have`)
+      assert(after.path === there[1], `${path}: the switch leads to ${after.path}`)
+      assert(after.switches.every((href) => href === path), `${path}: after a switch, the way back is ${after.switches}`)
+      assert(problems.length === 0, `${path}: ${problems.join('; ')}`)
+      await context.close()
+    }
+    const sitemap = await (await fetch(origin + '/sitemap.xml')).text()
+    assert(!sitemap.includes('/work/'), 'the sitemap lists the work page')
+  },
+
+  async 'the work pages show five live websites, pictured and linked in the language being read'() {
+    const shown = (page) =>
+      page.evaluate(async () => {
+        const cards = [...document.querySelectorAll('#projects .feat')].filter((c) => c.querySelector('.shot'))
+        for (const card of cards) {
+          card.scrollIntoView()
+          const img = card.querySelector('.shot img')
+          for (let i = 0; i < 40 && !(img.complete && img.naturalWidth); i++) await new Promise((r) => setTimeout(r, 100))
+        }
+        return {
+          order: cards.map((c) => [...c.parentElement.children].indexOf(c) + 1),
+          unfinished: cards.filter((c) => c.querySelector('.cat [data-i18n="site.dev"]')).map((c) => c.id),
+          links: cards.map((c) => [...new Set([...c.querySelectorAll('a')].map((a) => a.getAttribute('href')))]),
+          pictures: cards.map((c) => c.querySelector('.shot img')).map((i) => i.naturalWidth > 0 && i.getAttribute('src')),
+          numbers: [...document.querySelectorAll('#projects .cat bdi')].map((n) => n.textContent),
+        }
+      })
+    const expect = (state, lang, where) => {
+      assert(String(state.links) === String(WEBSITES[lang]), `${where} links to ${state.links}`)
+      assert(String(state.order) === '1,2,3,4,6', `${where}: the websites are in places ${state.order}`)
+      // CourseFox is a project with a website of its own, and that one is only in English.
+      const pictures = ['marka', 'elitelodge', 'desilla', 'ruya'].map((id) => `/work/${id}-${lang}.webp`).concat('/work/coursefox-en.webp')
+      assert(String(state.pictures) === String(pictures), `${where} shows ${state.pictures}`)
+      assert(String(state.unfinished) === 'p-ruya,p-coursefox', `${where} marks as in development: ${state.unfinished}`)
+      const numbers = Array.from({ length: 10 }, (_, i) => `${String(i + 1).padStart(2, '0')} / 10`)
+      assert(String(state.numbers) === String(numbers), `${where} numbers its projects ${state.numbers}`)
+    }
+    for (const [path, lang, other] of [['/work/', 'en', 'ar'], ['/ar/work/', 'ar', 'en']]) {
+      const { context, page, problems } = await open(path)
+      expect(await shown(page), lang, path)
+      await press(page, `.lang a[data-lang="${other}"]`)
+      await page.waitForTimeout(500)
+      expect(await shown(page), other, `${path} after a switch`)
+      assert(problems.length === 0, `${path}: ${problems.join('; ')}`)
+      await context.close()
+    }
+    // The main page keeps its own six projects.
+    for (const path of ['/', '/ar/']) {
+      const { context, page } = await open(path)
+      const main = await page.evaluate(() => [document.querySelectorAll('.shot').length, document.querySelectorAll('#projects .cat').length])
+      assert(String(main) === '0,6', `${path} has ${main[0]} website pictures and ${main[1]} projects`)
+      await context.close()
+    }
   },
 
   async 'all 19 figures are drawn, numbered as the server numbered them'() {

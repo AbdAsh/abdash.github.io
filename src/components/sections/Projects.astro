@@ -1,15 +1,25 @@
 ---
-/** 05 Projects: two drawn wide beside their figures, the rest in cards two to a row. */
+/**
+ * 05 Projects: two drawn wide beside their figures, the rest in cards two to a
+ * row. The work page opens with the websites, and shows a project's own website.
+ */
 import Figure from '../Figure.astro'
 import Icon from '../Icon.astro'
 import Kicker from '../Kicker.astro'
+import Shot from '../Shot.astro'
 import Steps from '../Steps.astro'
 import T from '../T.astro'
-import { projects } from '../../data/site'
+import { projects, websites } from '../../data/site'
+import { figures } from '../../figures'
+import { plain, type Lang } from '../../i18n'
 import { CATEGORY_ICON } from '../../lib/icons'
+import { isWork } from '../../lib/work'
 
 const pad = (n: number) => String(n).padStart(2, '0')
-const numbered = projects.map((p, i) => ({ ...p, no: `${pad(i + 1)} / ${pad(projects.length)}` }))
+const lang = (Astro.currentLocale ?? 'en') as Lang
+const work = isWork(Astro.url)
+const all = work ? [...websites, ...projects] : projects
+const numbered = all.map((p, i) => ({ ...p, site: work ? p.site : undefined, no: `${pad(i + 1)} / ${pad(all.length)}` }))
 const features = numbered.filter((p) => p.feature)
 const cards = numbered.filter((p) => !p.feature)
 ---
@@ -19,7 +29,7 @@ const cards = numbered.filter((p) => !p.feature)
     <div class="head" data-r>
       <div>
         <Kicker chapter="projects" k="k.proj" />
-        <T as="h2" id="h-proj" k="proj.h" />
+        <T as="h2" id="h-proj" k={work ? 'proj.work' : 'proj.h'} />
       </div>
     </div>
     <div class="feats">
@@ -27,13 +37,17 @@ const cards = numbered.filter((p) => !p.feature)
         features.map((p) => (
           <article class="feat" id={`p-${p.id}`} data-r>
             <div class="feat__tell">
-              <p class="cat"><Icon name={CATEGORY_ICON[p.category]} class="ic--sm" /><bdi dir="ltr">{p.no}</bdi> · <T k={`cat.${p.category}`} /></p>
+              <p class="cat"><Icon name={CATEGORY_ICON[p.category]} class="ic--sm" /><bdi dir="ltr">{p.no}</bdi> · <T k={`cat.${p.category}`} />{p.site?.inDevelopment && <> · <T k="site.dev" /></>}</p>
               <T as="h3" k={`project.${p.id}.title`} />
               <T as="p" class="feat__d" k={`project.${p.id}.description`} />
-              <Steps id={p.id} />
+              {p.site && <a class="lab__open" href={plain(lang, `site.${p.id}.url`)} data-i18n-a={`href:site.${p.id}.url`} target="_blank" rel="noopener"><span><T k="open" /> <bdi dir="ltr">{p.site.name}</bdi></span><Icon name="arrow-up-right" class="ic-dir" /><T class="sr" k="newtab" /></a>}
+              {figures[p.id] && <Steps id={p.id} />}
               <ul class="tags lat">{p.tech.map((tag) => <li>{tag}</li>)}</ul>
             </div>
-            <div class="feat__show"><Figure id={p.id} /></div>
+            <div class="feat__show">
+              {p.site && <Shot id={p.id} />}
+              {figures[p.id] && <Figure id={p.id} />}
+            </div>
           </article>
         ))
       }
