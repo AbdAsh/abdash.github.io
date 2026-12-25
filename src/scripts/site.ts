@@ -60,6 +60,12 @@ if (hasIO) {
 
 const engine = startFigures(figures, json<Record<string, string>>('xf-icons'))
 
+// From here on, links glide to their chapter. The note in base.css says why not sooner.
+addEventListener('load', async () => {
+  await document.fonts.ready
+  de.dataset.settled = ''
+})
+
 /* ── where you are ──────────────────────────────────────────────────────── */
 
 const sections = $$('main > section[id]')
