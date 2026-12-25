@@ -72,6 +72,7 @@ export const CATEGORY_ICON: Record<string, string> = {
   AI: 'bot',
   Frontend: 'layout-template',
   Fullstack: 'layers',
+  Website: 'globe',
 }
 export const SKILL_ICON: Record<string, string> = {
   Frontend: 'layout-template',

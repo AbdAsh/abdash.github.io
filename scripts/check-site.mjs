@@ -18,6 +18,12 @@
 import { launch, serve } from './lib/serve.mjs'
 
 const { origin, close } = await serve()
+
+/** The live websites on the work pages, in page order. Those with an address per language open in the one being read. */
+const WEBSITES = {
+  en: ['https://marka.qa/en/', 'https://macb.global/', 'https://desilla.com.tr/', 'https://ruya.group/', 'https://coursefox.net/'],
+  ar: ['https://marka.qa/', 'https://macb.global/ar', 'https://desilla.com.tr/', 'https://ruya.group/', 'https://coursefox.net/'],
+}
 const browser = await launch()
 
 const DESKTOP = { viewport: { width: 1280, height: 900 } }
@@ -95,7 +101,7 @@ const checks = {
     assert(sitemap.includes('/ar/</loc>'), 'the sitemap does not list the Arabic page')
   },
 
-  async 'the work pages hold no contact details, and link only to themselves and the labs'() {
+  async 'the work pages hold no contact details, and link only to themselves, the labs and the live websites'() {
     const DETAILS = [/[\w.+-]+@[\w-]+\.[a-z]{2,}/i, /mailto:/i, /linkedin/i, /github\.com/i]
     for (const path of ['/work/', '/ar/work/']) {
       const response = await fetch(origin + path)
@@ -122,7 +128,11 @@ const checks = {
         said: Number(document.querySelector('[data-i18n^="next."]').textContent.match(/\d+/)[0]),
       }))
       const away = state.links.filter(
-        (href) => !href.startsWith('#') && !href.startsWith('https://labs.abdash.net/') && !/^(\/ar)?\/work\/$/.test(href),
+        (href) =>
+          !href.startsWith('#') &&
+          !href.startsWith('https://labs.abdash.net/') &&
+          !/^(\/ar)?\/work\/$/.test(href) &&
+          !Object.values(WEBSITES).flat().includes(href),
       )
       assert(away.length === 0, `${path} links to ${away.join(', ')}`)
       assert(state.dead.length === 0, `${path} has links to chapters it does not have: ${state.dead.join(', ')}`)
@@ -150,6 +160,51 @@ const checks = {
     }
     const sitemap = await (await fetch(origin + '/sitemap.xml')).text()
     assert(!sitemap.includes('/work/'), 'the sitemap lists the work page')
+  },
+
+  async 'the work pages show five live websites, pictured and linked in the language being read'() {
+    const shown = (page) =>
+      page.evaluate(async () => {
+        const cards = [...document.querySelectorAll('#projects .feat')].filter((c) => c.querySelector('.shot'))
+        for (const card of cards) {
+          card.scrollIntoView()
+          const img = card.querySelector('.shot img')
+          for (let i = 0; i < 40 && !(img.complete && img.naturalWidth); i++) await new Promise((r) => setTimeout(r, 100))
+        }
+        return {
+          order: cards.map((c) => [...c.parentElement.children].indexOf(c) + 1),
+          unfinished: cards.filter((c) => c.querySelector('.cat [data-i18n="site.dev"]')).map((c) => c.id),
+          links: cards.map((c) => [...new Set([...c.querySelectorAll('a')].map((a) => a.getAttribute('href')))]),
+          pictures: cards.map((c) => c.querySelector('.shot img')).map((i) => i.naturalWidth > 0 && i.getAttribute('src')),
+          numbers: [...document.querySelectorAll('#projects .cat bdi')].map((n) => n.textContent),
+        }
+      })
+    const expect = (state, lang, where) => {
+      assert(String(state.links) === String(WEBSITES[lang]), `${where} links to ${state.links}`)
+      assert(String(state.order) === '1,2,3,4,6', `${where}: the websites are in places ${state.order}`)
+      // CourseFox is a project with a website of its own, and that one is only in English.
+      const pictures = ['marka', 'elitelodge', 'desilla', 'ruya'].map((id) => `/work/${id}-${lang}.webp`).concat('/work/coursefox-en.webp')
+      assert(String(state.pictures) === String(pictures), `${where} shows ${state.pictures}`)
+      assert(String(state.unfinished) === 'p-ruya,p-coursefox', `${where} marks as in development: ${state.unfinished}`)
+      const numbers = Array.from({ length: 10 }, (_, i) => `${String(i + 1).padStart(2, '0')} / 10`)
+      assert(String(state.numbers) === String(numbers), `${where} numbers its projects ${state.numbers}`)
+    }
+    for (const [path, lang, other] of [['/work/', 'en', 'ar'], ['/ar/work/', 'ar', 'en']]) {
+      const { context, page, problems } = await open(path)
+      expect(await shown(page), lang, path)
+      await press(page, `.lang a[data-lang="${other}"]`)
+      await page.waitForTimeout(500)
+      expect(await shown(page), other, `${path} after a switch`)
+      assert(problems.length === 0, `${path}: ${problems.join('; ')}`)
+      await context.close()
+    }
+    // The main page keeps its own six projects.
+    for (const path of ['/', '/ar/']) {
+      const { context, page } = await open(path)
+      const main = await page.evaluate(() => [document.querySelectorAll('.shot').length, document.querySelectorAll('#projects .cat').length])
+      assert(String(main) === '0,6', `${path} has ${main[0]} website pictures and ${main[1]} projects`)
+      await context.close()
+    }
   },
 
   async 'all 19 figures are drawn, numbered as the server numbered them'() {

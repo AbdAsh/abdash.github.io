@@ -4,7 +4,7 @@ import { order, figureNo } from './order'
 import { fmt, plain, stepsHtml, stepHtml, frameHtml, KIND_ICON } from './fmt'
 import type { Text } from './types'
 import { icon, figureIcons, CHAPTER_ICON, LAB_ICON, CATEGORY_ICON, SKILL_ICON, STAT_ICON } from '../lib/icons'
-import { jobs, labs, projects, skills, stats } from '../data/site'
+import { jobs, labs, projects, skills, stats, websites } from '../data/site'
 
 const inBothLanguages = (v: Text | undefined) =>
   typeof v === 'string' ? v.length > 0 : !!v && v.en.length > 0 && v.ar.length > 0
@@ -146,7 +146,7 @@ describe('formatter', () => {
 describe('icons', () => {
   it('has an icon for every chapter, lab, project category, skill group and headline figure', () => {
     for (const l of labs) expect(LAB_ICON[l.id], l.id).toBeDefined()
-    for (const p of projects) expect(CATEGORY_ICON[p.category], p.category).toBeDefined()
+    for (const p of [...websites, ...projects]) expect(CATEGORY_ICON[p.category], p.category).toBeDefined()
     for (const s of skills) expect(SKILL_ICON[s.category], s.category).toBeDefined()
     for (const s of stats) expect(STAT_ICON[s.id], s.id).toBeDefined()
     for (const map of [CHAPTER_ICON, LAB_ICON, CATEGORY_ICON, SKILL_ICON, STAT_ICON]) {

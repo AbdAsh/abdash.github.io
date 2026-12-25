@@ -735,6 +735,32 @@ html[data-motion='reduced'] .xps__mark {
   }
 }
 
+/* A live website, on the work page: a picture of it, framed like a figure, and the way in */
+.shot {
+  display: block;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh);
+}
+
+.shot img {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+}
+
+.shot + .xf {
+  margin-block-start: 16px;
+}
+
+.feat .lab__open {
+  order: 5;
+  justify-self: start;
+  margin-block-start: 14px;
+  margin-inline-start: 0;
+}
+
 /* Cards: labs and the four smaller projects, two per row around the spine */
 .cards {
   position: relative;

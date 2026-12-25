@@ -4,7 +4,7 @@ Source for [abdash.net](https://abdash.net), the portfolio of **Abdulrahman Mahm
 
 One scrolling page in English (`/`) and Arabic (`/ar/`). A single switch mirrors the whole page in place, explainer figures included. Every role, lab and project has a figure that assembles step by step, and a voice agent answers questions about the work.
 
-`/work/` and `/ar/work/` are the same page without the voice agent and the contact chapter, for places where contact details don't belong. Nothing links to them and they aren't indexed. `src/lib/work.ts` says which version is being built.
+`/work/` and `/ar/work/` are the same page without the voice agent and the contact chapter, for places where contact details don't belong, and with live websites shown among the projects (`websites` in `src/data/site.ts`, pictures in `public/work/`). Nothing links to them and they aren't indexed. `src/lib/work.ts` says which version is being built.
 
 Built with [Astro](https://astro.build) as a static site. The page is plain HTML, CSS and one script; React is used for one island, the voice agent.
 

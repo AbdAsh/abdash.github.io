@@ -38,9 +38,11 @@ export interface Project {
   title: string
   description: string
   tech: string[]
-  category: 'AI' | 'Frontend' | 'Fullstack'
+  category: 'AI' | 'Frontend' | 'Fullstack' | 'Website'
   /** Drawn wide, beside its figure. */
   feature?: boolean
+  /** Its live website, in English. Only the work page shows it (src/lib/work.ts), as a picture and a link. */
+  site?: { name: string; url: string; inDevelopment?: boolean }
 }
 
 export interface Skill {
@@ -191,6 +193,7 @@ export const projects: Project[] = [
     tech: ['React Native', 'Supabase', 'AI Agents', 'MCP'],
     category: 'AI',
     feature: true,
+    site: { name: 'coursefox.net', url: 'https://coursefox.net/', inDevelopment: true },
   },
   {
     id: 'library',
@@ -223,6 +226,53 @@ export const projects: Project[] = [
       'Interactive restaurant management web app using React.js, Firebase NoSQL database, and Stripe API for payments.',
     tech: ['React.js', 'Firebase', 'Stripe'],
     category: 'Fullstack',
+  },
+]
+
+/**
+ * Websites, shown before the projects and only on the work page. The dossier
+ * leaves them out, so the voice agent does not talk about them.
+ */
+export const websites: Project[] = [
+  {
+    id: 'marka',
+    title: 'Marka',
+    description:
+      'Website for an intellectual property and business-services firm in Lusail, Qatar, in Arabic and English. It covers trademarks, patents, copyright and company formation.',
+    tech: ['React'],
+    category: 'Website',
+    feature: true,
+    site: { name: 'marka.qa', url: 'https://marka.qa/en/' },
+  },
+  {
+    id: 'elitelodge',
+    title: 'The Elite Lodge',
+    description:
+      'Website for an international business platform in Doha, Qatar, in English and Arabic. Visitors can download the company profile in either language.',
+    tech: ['React', 'React Router', 'Tailwind CSS'],
+    category: 'Website',
+    feature: true,
+    site: { name: 'macb.global', url: 'https://macb.global/' },
+  },
+  {
+    id: 'desilla',
+    title: 'Desilla',
+    description:
+      'Website for a tortilla manufacturer in Konya, Turkey, in English, Arabic and Turkish. It presents the factory and its Roliva tortillas to wholesale buyers.',
+    tech: ['React', 'Tailwind CSS'],
+    category: 'Website',
+    feature: true,
+    site: { name: 'desilla.com.tr', url: 'https://desilla.com.tr/' },
+  },
+  {
+    id: 'ruya',
+    title: 'RUYA Real Estate',
+    description:
+      'Website for a real estate company in Turkey, in Arabic, English and Turkish. Visitors can filter the properties by city, type and number of bedrooms.',
+    tech: ['React', 'Supabase', 'Tailwind CSS'],
+    category: 'Website',
+    feature: true,
+    site: { name: 'ruya.group', url: 'https://ruya.group/', inDevelopment: true },
   },
 ]
 

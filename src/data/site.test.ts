@@ -10,6 +10,7 @@ import {
   labs,
   featuredLab,
   suggestions,
+  websites,
 } from './site'
 
 /**
@@ -47,12 +48,12 @@ describe('site data', () => {
   })
 
   it('gives every entry a unique id', () => {
-    const ids = [...jobs, ...projects, ...labs].map((x) => x.id)
+    const ids = [...jobs, ...projects, ...labs, ...websites].map((x) => x.id)
     expect(new Set(ids).size).toBe(ids.length)
   })
 
   it('has no em dash and no ampersand shorthand in page copy', () => {
-    const copy = JSON.stringify({ about, highlights, jobs, projects, labs, suggestions })
+    const copy = JSON.stringify({ about, highlights, jobs, projects, labs, suggestions, websites })
     expect(copy).not.toContain('—')
     expect(copy).not.toMatch(/ & /)
   })
@@ -61,6 +62,14 @@ describe('site data', () => {
     expect(labs).toHaveLength(6)
     for (const l of labs) expect(l.url).toBe(`https://labs.abdash.net/${l.id}/`)
     expect(labs.map((l) => l.id)).toContain(featuredLab)
+  })
+
+  it('gives every website a secure address, and only websites are listed as such', () => {
+    for (const w of websites) {
+      expect(w.category, w.id).toBe('Website')
+      expect(w.site?.url, w.id).toMatch(new RegExp(`^https://${w.site?.name}/`))
+    }
+    expect(projects.filter((p) => p.category === 'Website')).toEqual([])
   })
 
   it('lists 24 skills in six groups', () => {
