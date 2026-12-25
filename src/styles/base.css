@@ -23,7 +23,10 @@ html {
   scroll-padding-block-start: var(--bar);
 }
 
-html:not([data-motion='reduced']) {
+/* Links glide to their chapter, but not before the page has loaded. The web fonts
+   change its height, by hundreds of pixels on a phone, and a glide that is already
+   under way then stops in the wrong place. Without one, the browser holds the place. */
+html[data-settled]:not([data-motion='reduced']) {
   scroll-behavior: smooth;
 }
 

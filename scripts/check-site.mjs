@@ -365,6 +365,44 @@ const checks = {
     await context.close()
   },
 
+  async 'a link to a place on the page lands on it, even when the fonts arrive late'() {
+    // Before the fonts arrive the text is wider and the page is taller, most of all on a phone.
+    const visit = async (path, target) => {
+      const context = await browser.newContext(PHONE)
+      const page = await context.newPage()
+      await page.route(/\.woff2$/, async (route) => {
+        await new Promise((done) => setTimeout(done, 700))
+        await route.continue()
+      })
+      await page.goto(origin + path + target, { waitUntil: 'load' })
+      await page.evaluate(() => document.fonts.ready)
+      await page.waitForTimeout(1000)
+      const bar = await page.evaluate(() => document.querySelector('#bar').offsetHeight)
+      const y = (await top(page, target)) - bar
+      assert(y > -6 && y < 30, `${path}${target} lands ${Math.round(y)}px from the header`)
+      await context.close()
+    }
+    await Promise.all([
+      visit('/', '#labs'),
+      visit('/', '#p-library'),
+      visit('/work/', '#p-desilla'),
+      visit('/work/', '#p-coursefox'),
+      visit('/ar/work/', '#p-ruya'),
+    ])
+  },
+
+  async 'links glide to their chapter, unless the visitor asked for less motion'() {
+    for (const [reducedMotion, expected] of [
+      ['no-preference', 'smooth'],
+      ['reduce', 'auto'],
+    ]) {
+      const { context, page } = await open('/', { reducedMotion })
+      const way = await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior)
+      assert(way === expected, `with ${reducedMotion}, links scroll as "${way}", expected "${expected}"`)
+      await context.close()
+    }
+  },
+
   async 'old ?tab= links land on their chapter'() {
     for (const [from, to, chapter] of [
       ['/?tab=ai', '/#labs', '#labs'],
