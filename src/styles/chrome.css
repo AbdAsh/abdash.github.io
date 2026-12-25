@@ -407,7 +407,7 @@ html[data-motion='reduced'] .progress {
   }
 }
 
-@media (min-width: 1100px) {
+@media (min-width: 1160px) {
   .bar__in {
     gap: 8px;
   }
@@ -462,7 +462,7 @@ html[data-motion='reduced'] .progress {
   }
 }
 
-@media (min-width: 1200px) {
+@media (min-width: 1260px) {
   .bar__in {
     gap: 12px;
   }

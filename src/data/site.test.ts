@@ -10,7 +10,7 @@ import {
   labs,
   featuredLab,
   suggestions,
-  websites,
+  clients,
 } from './site'
 
 /**
@@ -48,12 +48,12 @@ describe('site data', () => {
   })
 
   it('gives every entry a unique id', () => {
-    const ids = [...jobs, ...projects, ...labs, ...websites].map((x) => x.id)
+    const ids = [...jobs, ...clients, ...labs, ...projects].map((x) => x.id)
     expect(new Set(ids).size).toBe(ids.length)
   })
 
   it('has no em dash and no ampersand shorthand in page copy', () => {
-    const copy = JSON.stringify({ about, highlights, jobs, projects, labs, suggestions, websites })
+    const copy = JSON.stringify({ about, highlights, jobs, clients, labs, projects, suggestions })
     expect(copy).not.toContain('—')
     expect(copy).not.toMatch(/ & /)
   })
@@ -64,12 +64,13 @@ describe('site data', () => {
     expect(labs.map((l) => l.id)).toContain(featuredLab)
   })
 
-  it('gives every website a secure address, and only websites are listed as such', () => {
-    for (const w of websites) {
-      expect(w.category, w.id).toBe('Website')
-      expect(w.site?.url, w.id).toMatch(new RegExp(`^https://${w.site?.name}/`))
-    }
-    expect(projects.filter((p) => p.category === 'Website')).toEqual([])
+  it('gives every client project the secure address of its live website', () => {
+    expect(clients.length).toBeGreaterThan(0)
+    for (const c of clients) expect(c.site?.url, c.id).toMatch(new RegExp(`^https://${c.site?.name}/`))
+  })
+
+  it('keeps client work apart from the other projects', () => {
+    expect(projects.filter((p) => p.site || p.category === 'Website')).toEqual([])
   })
 
   it('lists 24 skills in six groups', () => {

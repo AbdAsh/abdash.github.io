@@ -14,6 +14,7 @@ import T from './T.astro'
 import Intro from './sections/Intro.astro'
 import How from './sections/How.astro'
 import Experience from './sections/Experience.astro'
+import Clients from './sections/Clients.astro'
 import Labs from './sections/Labs.astro'
 import Projects from './sections/Projects.astro'
 import Interview from './sections/Interview.astro'
@@ -39,6 +40,7 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
   <Intro />
   <How />
   <Experience />
+  <Clients />
   <Labs />
   <Projects />
   {!work && <Interview />}

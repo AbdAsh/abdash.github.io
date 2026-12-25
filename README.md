@@ -2,9 +2,9 @@
 
 Source for [abdash.net](https://abdash.net), the portfolio of **Abdulrahman Mahmutoglu**, Senior AI Fullstack Engineer.
 
-One scrolling page in English (`/`) and Arabic (`/ar/`). A single switch mirrors the whole page in place, explainer figures included. Every role, lab and project has a figure that assembles step by step, and a voice agent answers questions about the work.
+One scrolling page in English (`/`) and Arabic (`/ar/`). A single switch mirrors the whole page in place, explainer figures included. Client work comes with pictures of the live websites (`public/work/`), every role, lab and project has a figure that assembles step by step, and a voice agent answers questions about the work.
 
-`/work/` and `/ar/work/` are the same page without the voice agent and the contact chapter, for places where contact details don't belong, and with live websites shown among the projects (`websites` in `src/data/site.ts`, pictures in `public/work/`). Nothing links to them and they aren't indexed. `src/lib/work.ts` says which version is being built.
+`/work/` and `/ar/work/` are the same page without the voice agent and the contact chapter, for places where contact details don't belong. Nothing links to them and they aren't indexed. `src/lib/work.ts` says which version is being built.
 
 Built with [Astro](https://astro.build) as a static site. The page is plain HTML, CSS and one script; React is used for one island, the voice agent.
 
@@ -28,14 +28,14 @@ Pushing to `main` deploys to GitHub Pages. The workflow builds; it does not run 
 
 ```text
 src/
-├── data/site.ts          Every fact, in English: identity, jobs, projects, skills, labs
+├── data/site.ts          Every fact, in English: identity, jobs, client work, projects, skills, labs
 ├── i18n/                 The string tables. en.ts assembles facts + wording; ar.ts is the Arabic
 ├── figures/
 │   ├── data/<id>.ts      One explainer figure each: boxes on a grid, wires, steps
 │   ├── fmt.ts            Figure text to HTML, shared by the build and the browser
 │   └── engine.js         Draws the figures in the browser and routes their wires
 ├── components/
-│   ├── sections/         The eight chapters
+│   ├── sections/         The nine chapters
 │   └── concierge/        The voice agent (React): voice loop, transport, panel
 ├── scripts/site.ts       The page's one script: language switch, theme, motion, menu
 ├── styles/               tokens, base, chrome, sections, figures, motion

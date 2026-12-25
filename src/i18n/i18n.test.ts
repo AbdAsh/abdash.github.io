@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
 import { tables, t, plain, dir, other } from './index'
-import { jobs, labs, projects, websites } from '../data/site'
+import { clients, jobs, labs, projects } from '../data/site'
 
 describe('string tables', () => {
   it('has the same keys in both languages', () => {
@@ -35,8 +35,8 @@ describe('string tables', () => {
   })
 
   it('actually translates: no Arabic string is a copy of the English one', () => {
-    // A few are legitimately the same: the websites that have one address for
-    // every language, and the picture of the one that is only in English. If a
+    // A few are legitimately the same: the client websites that have one address
+    // for every language, and the picture of the one that is only in English. If a
     // key is added whose Arabic is meant to equal the English, list it here on
     // purpose.
     const same = Object.keys(tables.en).filter((k) => tables.en[k] === tables.ar[k])
@@ -68,15 +68,13 @@ describe('string tables', () => {
     // so a failure here is the reminder to update both.
     const words = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten']
     expect(tables.en['exp.h']).toContain(`${words[jobs.length]} roles`)
+    expect(tables.en['clients.h']).toContain(`${words[clients.length]} client projects`)
     expect(tables.en['labs.h']).toContain(`${words[labs.length]} live labs`)
     expect(tables.en['proj.h']).toContain(`${words[projects.length]} projects`)
-    expect(tables.en['proj.work']).toContain(`${words[projects.length + websites.length]} projects`)
   })
 
-  it('has a picture of every website, in each language', () => {
-    const sites = [...websites, ...projects].filter((p) => p.site)
-    expect(sites).toHaveLength(5)
-    for (const { id } of sites) {
+  it('has a picture of every client website, in each language', () => {
+    for (const { id } of clients) {
       for (const lang of ['en', 'ar'] as const) expect(existsSync('public' + t(lang, `site.${id}.img`)), `${id} ${lang}`).toBe(true)
     }
   })
@@ -84,7 +82,7 @@ describe('string tables', () => {
   it('has a role, a line or a title for every entry in the content module', () => {
     for (const j of jobs) expect(tables.ar[`job.${j.id}.role`], j.id).toBeTruthy()
     for (const l of labs) expect(tables.ar[`lab.${l.id}.line`], l.id).toBeTruthy()
-    for (const p of [...websites, ...projects]) {
+    for (const p of [...clients, ...projects]) {
       expect(tables.ar[`project.${p.id}.title`], p.id).toBeTruthy()
       expect(tables.ar[`project.${p.id}.description`], p.id).toBeTruthy()
     }

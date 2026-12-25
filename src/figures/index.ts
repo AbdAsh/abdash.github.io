@@ -3,7 +3,7 @@
  *
  * A figure's id is also the id of the entry it explains: a job, a lab or a project
  * in src/data/site.ts. `how` is the pinned scene in chapter 02 and `concierge` the
- * voice agent's figure in chapter 06.
+ * voice agent's figure in chapter 07.
  *
  * This module goes to the browser with the engine, so it imports nothing but the
  * figures. Their order on the page is in order.ts, which only the build reads.

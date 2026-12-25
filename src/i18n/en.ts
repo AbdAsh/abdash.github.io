@@ -9,7 +9,7 @@
  * Values are HTML. A key added here needs the same key in ar.ts; i18n.test.ts
  * fails otherwise.
  */
-import { identity, about, stats, jobs, projects, websites, labs } from '../data/site'
+import { identity, about, stats, jobs, clients, projects, labs } from '../data/site'
 
 /** Facts are plain text in site.ts; the tables hold HTML. */
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -25,6 +25,7 @@ const copy: Record<string, string> = {
   'nav.top': 'Intro',
   'nav.how': 'How I work',
   'nav.exp': 'Experience',
+  'nav.clients': 'Clients',
   'nav.labs': 'Labs',
   'nav.proj': 'Projects',
   'nav.iv': 'Interview',
@@ -68,25 +69,27 @@ const copy: Record<string, string> = {
   'job.current': 'current role',
   'idx.aria': 'Jump to a role',
 
-  // 04 Labs
+  // 04 Client work
+  'k.clients': 'Client work',
+  'clients.h': 'Five client projects I designed and built.',
+  'cat.Website': 'Website',
+  'site.dev': 'In development',
+
+  // 05 Labs
   'k.labs': 'Labs',
   'labs.h': 'Six live labs you can open now.',
   'labs.p': 'Six applications sharing one account, one database and one deploy. Each opens on a finished example: real saved output, no signup, nothing to prepare. They are working demos under active development, not commercial products.',
   open: 'Open',
   'labs.platform': 'Behind all six: one monorepo, one Cloudflare Pages origin, one Supabase project, one anonymous login.',
 
-  // 05 Projects
+  // 06 Projects
   'k.proj': 'Projects',
-  'proj.h': 'Six projects, at work and on my own.',
+  'proj.h': 'Five projects, at work and on my own.',
   'cat.AI': 'AI',
   'cat.Frontend': 'Frontend',
   'cat.Fullstack': 'Fullstack',
-  // on the work page
-  'proj.work': 'Ten projects, at work and on my own.',
-  'cat.Website': 'Website',
-  'site.dev': 'In development',
 
-  // 06 Interview
+  // 07 Interview
   'k.iv': 'Interview my AI',
   'iv.h': 'Ask my voice agent about my experience.',
   'iv.p1': 'It has read my CV, this site and the project case studies, and it answers questions about my experience out loud, in real time. You can interrupt it at any time.',
@@ -101,7 +104,7 @@ const copy: Record<string, string> = {
   'as.hint': 'Hi, I’m Abdulrahman’s AI. Ask me about his work.',
   'as.dismiss': 'Dismiss',
 
-  // 07 Skills
+  // 08 Skills
   'k.skills': 'Skills',
   'skills.h': 'What I work with.',
   'skill.Frontend': 'Frontend',
@@ -111,7 +114,7 @@ const copy: Record<string, string> = {
   'skill.Backend': 'Backend',
   'skill.Mobile': 'Mobile',
 
-  // 08 Contact
+  // 09 Contact
   copied: 'Copied',
   'copy.status': 'Email address copied to the clipboard.',
   'copy.fallback': 'Address selected. Press Ctrl+C to copy.',
@@ -141,7 +144,7 @@ for (const j of jobs) {
   facts[`place.${j.place}`] = j.location
 }
 for (const l of labs) facts[`lab.${l.id}.line`] = l.line
-for (const p of [...websites, ...projects]) {
+for (const p of [...clients, ...projects]) {
   facts[`project.${p.id}.title`] = p.title
   facts[`project.${p.id}.description`] = p.description
   if (p.site) {

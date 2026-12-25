@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { jobs } from '../../data/site'
+import { clients, jobs } from '../../data/site'
 
 /**
  * Guards on the generated dossier.
@@ -45,6 +45,16 @@ describe('dossier', () => {
 
     for (const company of new Set(jobs.map((j) => j.company))) expect(dossier).toContain(company)
     for (const role of new Set(jobs.map((j) => j.role))) expect(dossier).toContain(role)
+  })
+
+  it('tells the agent what was made for clients, where it is, and what is unfinished', () => {
+    const section = dossier.split('\n## Client work\n')[1]?.split('\n## ')[0] ?? ''
+    expect(section).toMatch(/designed and built/)
+    for (const c of clients) {
+      const entry = section.split(`### ${c.title}\n`)[1]?.split('\n### ')[0] ?? ''
+      expect(entry, c.id).toContain(c.site?.name)
+      expect(/still in development/.test(entry), c.id).toBe(!!c.site?.inDevelopment)
+    }
   })
 
   /**
