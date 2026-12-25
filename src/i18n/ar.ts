@@ -54,6 +54,7 @@ export const ar: Record<string, string> = {
   'num.languages': 'لغات أتحدّثها',
   'num.labs': 'مختبرات حيّة',
   'next.t': 'في هذه الصفحة 19 شكلًا تشرح كيف يُنجَز العمل.',
+  'next.work': 'في هذه الصفحة 18 شكلًا تشرح كيف يُنجَز العمل.',
   'next.a': 'ابدأ بالشكل 1: كيف أعمل',
 
   // 02 How I work

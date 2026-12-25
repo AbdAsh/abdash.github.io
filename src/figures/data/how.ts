@@ -81,8 +81,8 @@ const figure: Figure = {
         ar: 'التفاصيل هي ما يجعل العمل جديرًا بالاعتماد عليه. {{c-ui|كل حالة مرسومة}}، و{{c-api|الطلبات موثَّقة}}، و{{c-logic|المخرجات تُفحص وفق مخطط}}، و{{c-data|الإجابات تذكر مصدرها}}.',
       },
       more: {
-        en: 'Seen in: the enforced JSON schema at <a href="#x-cyb-senior">Cybernetic Labs</a>; <a href="#l-recto">Recto</a> naming the document behind every answer; <a href="#l-raglab">RAG Lab</a> measuring instead of guessing; the typed fallback of <a href="#interview">the voice agent</a>.',
-        ar: 'يظهر في: مخطط [[JSON]] المفروض في <a href="#x-cyb-senior">[[Cybernetic Labs]]</a>؛ و<a href="#l-recto">[[Recto]]</a> الذي يذكر المستند وراء كل إجابة؛ و<a href="#l-raglab">[[RAG Lab]]</a> الذي يقيس بدل أن يخمّن؛ والبديل الكتابي في <a href="#interview">المساعد الصوتي</a>.',
+        en: 'Seen in: the enforced JSON schema at <a href="#x-cyb-senior">Cybernetic Labs</a>; <a href="#l-recto">Recto</a> naming the document behind every answer; <a href="#l-raglab">RAG Lab</a> measuring instead of guessing; the typed fallback of the voice agent.',
+        ar: 'يظهر في: مخطط [[JSON]] المفروض في <a href="#x-cyb-senior">[[Cybernetic Labs]]</a>؛ و<a href="#l-recto">[[Recto]]</a> الذي يذكر المستند وراء كل إجابة؛ و<a href="#l-raglab">[[RAG Lab]]</a> الذي يقيس بدل أن يخمّن؛ والبديل الكتابي في المساعد الصوتي.',
       },
     },
   ],

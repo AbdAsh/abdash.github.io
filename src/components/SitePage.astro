@@ -5,6 +5,8 @@
  * After the content come the voice agent's corner launcher and the three
  * things the browser needs: both string tables and the figures' icons as data,
  * the handler for the old dashboard's ?tab= links, and the page's one script.
+ *
+ * The work page leaves out the voice agent and the contact chapter (lib/work.ts).
  */
 import Header from './Header.astro'
 import Footer from './Footer.astro'
@@ -21,6 +23,9 @@ import Assistant from './concierge/Assistant'
 import { tables } from '../i18n'
 import { figureIcons } from '../lib/icons'
 import { TAB_TO_HASH } from '../lib/legacy'
+import { isWork } from '../lib/work'
+
+const work = isWork(Astro.url)
 
 /** Data embedded in a script element must not be able to close it. */
 const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
@@ -36,15 +41,15 @@ const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c')
   <Experience />
   <Labs />
   <Projects />
-  <Interview />
+  {!work && <Interview />}
   <Skills />
-  <Contact />
+  {!work && <Contact />}
 </main>
 
 <Footer />
 
-<!-- The voice agent, in the corner of every page. It loads once the page has settled. -->
-<Assistant client:idle />
+{/* The voice agent, in the corner. It loads once the page has settled. */}
+{!work && <Assistant client:idle />}
 
 <p class="sr" id="live" role="status" aria-live="polite"></p>
 

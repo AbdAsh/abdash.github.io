@@ -14,7 +14,6 @@ import { startFigures } from '../figures/engine.js'
 type Lang = 'en' | 'ar'
 type Tables = Record<Lang, Record<string, string>>
 
-const PATHS: Record<Lang, string> = { en: '/', ar: '/ar/' }
 const NAMES: Record<Lang, string> = { en: 'English', ar: 'العربية' }
 const other = (l: Lang): Lang => (l === 'ar' ? 'en' : 'ar')
 const dirOf = (l: Lang) => (l === 'ar' ? 'rtl' : 'ltr')
@@ -120,6 +119,8 @@ const echoCaption = $('#echo-cap')
 const compactLabel = $('#lang1-t')
 const langLinks = $$<HTMLAnchorElement>('.lang a')
 const switches = $$<HTMLAnchorElement>('a[data-switch]')
+/** Each language's address, as the server wrote it: the work page has its own two. */
+const paths = Object.fromEntries(langLinks.map((a) => [a.dataset.lang, a.getAttribute('href')])) as Record<Lang, string>
 
 function applyLang(l: Lang) {
   lang = l
@@ -158,7 +159,7 @@ function applyLang(l: Lang) {
     else a.removeAttribute('aria-current')
   }
   for (const a of switches) {
-    a.href = PATHS[o]
+    a.href = paths[o]
     a.hreflang = o
   }
   updateHere()
@@ -166,7 +167,7 @@ function applyLang(l: Lang) {
   // Each language has its own address; keep the one shown in step, so a reload
   // or a copied link opens the language the visitor is reading.
   try {
-    history.replaceState(history.state, '', PATHS[l] + location.search + location.hash)
+    history.replaceState(history.state, '', paths[l] + location.search + location.hash)
   } catch {
     /* refused on some sandboxed origins; the page is still in the right language */
   }

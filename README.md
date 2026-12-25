@@ -4,6 +4,8 @@ Source for [abdash.net](https://abdash.net), the portfolio of **Abdulrahman Mahm
 
 One scrolling page in English (`/`) and Arabic (`/ar/`). A single switch mirrors the whole page in place, explainer figures included. Every role, lab and project has a figure that assembles step by step, and a voice agent answers questions about the work.
 
+`/work/` and `/ar/work/` are the same page without the voice agent and the contact chapter, for places where contact details don't belong. Nothing links to them and they aren't indexed. `src/lib/work.ts` says which version is being built.
+
 Built with [Astro](https://astro.build) as a static site. The page is plain HTML, CSS and one script; React is used for one island, the voice agent.
 
 ## Commands
@@ -37,7 +39,7 @@ src/
 │   └── concierge/        The voice agent (React): voice loop, transport, panel
 ├── scripts/site.ts       The page's one script: language switch, theme, motion, menu
 ├── styles/               tokens, base, chrome, sections, figures, motion
-├── layouts/ and pages/   The document, and the two routes
+├── layouts/ and pages/   The document, the two routes, and the work page's two
 scripts/
 ├── build-dossier.ts      Compiles the agent's knowledge base
 ├── check-figures.mjs     Measures every arrow in the built page

@@ -46,6 +46,7 @@ const copy: Record<string, string> = {
   'hero.cta2': 'Interview my AI',
   'echo.cap': 'Switch language and the whole page mirrors, diagrams included.',
   'next.t': '19 figures on this page explain how the work is done.',
+  'next.work': '18 figures on this page explain how the work is done.',
   'next.a': 'Start with Fig. 1, how I work',
 
   // 02 How I work
